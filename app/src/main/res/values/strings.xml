@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">The 3rd Birthday Recomp</string>
+    <string name="picker_title">The 3rd Birthday (PSPRecomp ARM64)</string>
+    <string name="picker_subtitle">Pilih file ISO game dari penyimpanan HP Anda melalui Storage Access Framework (tanpa key/license eksternal).</string>
+    <string name="btn_select_iso">Pilih File .ISO</string>
+    <string name="btn_launch">Jalankan Game</string>
+    <string name="btn_settings">Pengaturan</string>
+    <string name="btn_menu">Menu</string>
+    <string name="btn_toggle_controls">HUD</string>
+    <string name="no_iso_selected">Belum ada file .ISO dipilih.</string>
+</resources>
