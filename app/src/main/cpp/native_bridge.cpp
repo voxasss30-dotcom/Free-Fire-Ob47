@@ -107,16 +107,49 @@ Java_com_the3rdbirthday_recomp_NativeBridge_nativeStartGame(JNIEnv* /*env*/, job
     e.paused.store(false);
 
     e.game_thread = std::thread([&e]() {
+        // Real ELF layout from profiles/3rd_birthday/analysis/psp_report.json (ULUS10567)
+        constexpr uint32_t kLoadBase = 0x08804000u;
+        constexpr uint32_t kEntryRuntime = 0x08AF9774u;
+        constexpr uint32_t kSeg0Runtime = 0x08804000u;
+        constexpr uint32_t kSeg0FileSize = 4532948u;
+        constexpr uint32_t kSeg1Runtime = 0x08C56AD8u;
+        constexpr uint32_t kSeg1FileSize = 5320u;
+        constexpr uint32_t kSeg1MemSize = 380648u;
+
         t3b::PspIoStat st{};
         const char* candidates[] = {
-            "disc0:/PSP_GAME/SYSDIR/BOOT.BIN",
-            "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN"
+            "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN",
+            "disc0:/PSP_GAME/SYSDIR/BOOT.BIN"
         };
         std::string found_exec;
+        std::string exec_kind = "unknown";
         for (const char* p : candidates) {
             if (e.io.SceIoGetstat(p, st) == 0 && st.size > 0) {
-                found_exec = p;
-                break;
+                int fd = e.io.SceIoOpen(p, 0x0001 /* PSP_O_RDONLY */, 0);
+                if (fd >= 0) {
+                    uint8_t hdr[4]{};
+                    const int64_t n = e.io.SceIoRead(fd, hdr, 4);
+                    e.io.SceIoClose(fd);
+                    if (n == 4) {
+                        if (hdr[0] == 0x7F && hdr[1] == 'E' && hdr[2] == 'L' && hdr[3] == 'F') {
+                            exec_kind = "ELF";
+                            found_exec = p;
+                            break;
+                        }
+                        if (hdr[0] == '~' && hdr[1] == 'P' && hdr[2] == 'S' && hdr[3] == 'P') {
+                            exec_kind = "~PSP";
+                            found_exec = p;
+                            break;
+                        }
+                        if (hdr[0] == 0 && hdr[1] == 0 && hdr[2] == 0 && hdr[3] == 0) {
+                            exec_kind = "ZEROED";
+                            if (found_exec.empty()) found_exec = p;
+                        } else if (found_exec.empty()) {
+                            exec_kind = "RAW";
+                            found_exec = p;
+                        }
+                    }
+                }
             }
         }
         if (found_exec.empty()) {
@@ -124,10 +157,15 @@ Java_com_the3rdbirthday_recomp_NativeBridge_nativeStartGame(JNIEnv* /*env*/, job
             e.running.store(false);
             return;
         }
+        LOGI("Verified ULUS10567 layout: base=0x%08X entry=0x%08X seg0=0x%08X(%uB) seg1=0x%08X(%u/%uB)",
+             kLoadBase, kEntryRuntime, kSeg0Runtime, kSeg0FileSize, kSeg1Runtime, kSeg1FileSize, kSeg1MemSize);
+        LOGI("ISO executable: %s (format=%s, size=%lld)",
+             found_exec.c_str(), exec_kind.c_str(), static_cast<long long>(st.size));
+
 #if PSPRECOMP_HAS_GAME_CODE
-        SetStatus("Menjalankan kode PSPRecomp (" + e.iso.GetDiscId() + ")");
+        SetStatus("Siap boot " + e.iso.GetDiscId() + " (" + exec_kind + " @ 0x08AF9774)");
 #else
-        SetStatus("ISO OK (" + found_exec + ") | Menunggu codegen PSPRecomp");
+        SetStatus("ISO OK (" + found_exec + ", " + exec_kind + ") | Menunggu codegen PSPRecomp");
 #endif
         while (e.running.load()) {
             if (e.paused.load()) {

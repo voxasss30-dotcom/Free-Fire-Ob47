@@ -91,7 +91,8 @@ jobs:
             jq \
             file \
             binutils \
-            pkg-config
+            pkg-config \
+            ccache
           g++ --version
           cmake --version
           ninja --version
@@ -106,7 +107,6 @@ jobs:
       - name: Setup Android SDK, NDK (arm64-v8a), and CMake
         uses: android-actions/setup-android@v3
         with:
-          api-level: ${{ env.ANDROID_COMPILE_SDK }}
           packages: "platforms;android-${{ env.ANDROID_COMPILE_SDK }} build-tools;${{ env.ANDROID_BUILD_TOOLS }} ndk;${{ env.ANDROID_NDK_VERSION }} cmake;${{ env.ANDROID_CMAKE_VERSION }}"
 
       - name: Export Android SDK & NDK paths
@@ -116,20 +116,31 @@ jobs:
           echo "local.properties sdk.dir=${ANDROID_SDK_ROOT}"
           printf "sdk.dir=%s\n" "${ANDROID_SDK_ROOT}" > local.properties
 
+      - name: Cache PSPRecomp tools build
+        id: cache-psprecomp
+        uses: actions/cache@v4
+        with:
+          path: third_party/PSPRecomp
+          key: psprecomp-${{ runner.os }}-${{ env.PSPRECOMP_REF }}-v1
+
       - name: Clone and build PSPRecomp tools (psp_analyze & psp_recomp)
         run: |
           set -euo pipefail
           PSPRECOMP_DIR="${GITHUB_WORKSPACE}/third_party/PSPRecomp"
-          rm -rf "${PSPRECOMP_DIR}"
-          mkdir -p "${GITHUB_WORKSPACE}/third_party"
-          git clone --depth 1 --branch "${PSPRECOMP_REF}" "${PSPRECOMP_REPO}" "${PSPRECOMP_DIR}"
           echo "PSPRECOMP_DIR=${PSPRECOMP_DIR}" >> "$GITHUB_ENV"
 
-          cmake -S "${PSPRECOMP_DIR}" -B "${PSPRECOMP_DIR}/out/framework" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_STANDARD=20 \
-            -DPSPRECOMP_PROFILE=""
-          cmake --build "${PSPRECOMP_DIR}/out/framework" --config Release --parallel "$(nproc)"
+          if [[ "${{ steps.cache-psprecomp.outputs.cache-hit }}" != "true" || ! -d "${PSPRECOMP_DIR}/out/framework" ]]; then
+            rm -rf "${PSPRECOMP_DIR}"
+            mkdir -p "${GITHUB_WORKSPACE}/third_party"
+            git clone --depth 1 --branch "${PSPRECOMP_REF}" "${PSPRECOMP_REPO}" "${PSPRECOMP_DIR}"
+            cmake -S "${PSPRECOMP_DIR}" -B "${PSPRECOMP_DIR}/out/framework" -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_CXX_STANDARD=20 \
+              -DPSPRECOMP_PROFILE=""
+            cmake --build "${PSPRECOMP_DIR}/out/framework" --config Release --parallel "$(nproc)"
+          else
+            echo "Reusing cached PSPRecomp tools at ${PSPRECOMP_DIR}"
+          fi
 
           echo "=== Built PSPRecomp binaries ==="
           find "${PSPRECOMP_DIR}/out/framework" -maxdepth 3 -type f -executable | sort
@@ -325,9 +336,24 @@ jobs:
         with:
           gradle-version: "8.7"
 
+      - name: Cache native C++ objects (ccache)
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-arm64-${{ env.PROFILE_NAME }}-${{ inputs.gen_opt_level || '-O0' }}-${{ hashFiles('scripts/fix_psprecomp_codegen.py', 'app/src/main/cpp/CMakeLists.txt') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-arm64-${{ env.PROFILE_NAME }}-${{ inputs.gen_opt_level || '-O0' }}-${{ hashFiles('scripts/fix_psprecomp_codegen.py', 'app/src/main/cpp/CMakeLists.txt') }}-
+            ccache-arm64-${{ env.PROFILE_NAME }}-${{ inputs.gen_opt_level || '-O0' }}-
+
       - name: Build Android ARM64 APK (lib3rdbirthday.so + Java/Kotlin host)
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_MAXSIZE: 2G
+          CCACHE_COMPRESS: 1
         run: |
           set -euo pipefail
+          mkdir -p "${CCACHE_DIR}"
+          ccache -z || true
           # Add 4 GB swapfile to prevent OOM/SIGTERM (exit 143) when compiling 26k+ generated functions
           if [[ ! -f /swapfile_ci ]]; then
             sudo fallocate -l 4G /swapfile_ci 2>/dev/null || sudo dd if=/dev/zero of=/swapfile_ci bs=1M count=4096 status=none || true
@@ -347,11 +373,12 @@ jobs:
           GRADLE_LOG="${GITHUB_WORKSPACE}/work/gradle_build.log"
           mkdir -p "${GITHUB_WORKSPACE}/work"
           GEN_OPT="${{ inputs.gen_opt_level || '-O0' }}"
-          echo "Compiling generated PSPRecomp code with ${GEN_OPT} -g0 (compile_pool=4)"
+          echo "Compiling generated PSPRecomp code with ${GEN_OPT} -g0 (compile_pool=4, ccache=on)"
           if ! gradle --no-daemon \
             -PpsprecompDir="${PSPRECOMP_DIR}" \
             -PnativeBuildType="Release" \
             -PgenOptLevel="${GEN_OPT}" \
+            -PuseCcache=true \
             "${TASK}" 2>&1 | tee "${GRADLE_LOG}"; then
             echo "=== EXACT COMPILER / NINJA ERRORS (FIRST 80 UNIQUE) ==="
             grep -nE "FAILED:|fatal error:|error:|undefined symbol|ld\.lld:" "${GRADLE_LOG}" | head -n 80 || true
@@ -361,8 +388,10 @@ jobs:
               echo "WARNING: fix_codegen_summary.txt missing (older fix_psprecomp_codegen.py ran?)"
             fi
             free -h
+            ccache -s || true
             exit 1
           fi
+          ccache -s || true
 
       - name: Verify APK contains real ARM64 lib3rdbirthday.so
         run: |

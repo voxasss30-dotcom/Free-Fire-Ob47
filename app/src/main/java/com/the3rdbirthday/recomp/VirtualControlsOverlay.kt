@@ -270,12 +270,16 @@ class VirtualControlsOverlay @JvmOverloads constructor(
         val density = resources.displayMetrics.density
         val corner = 12f * density
 
-        // D-Pad cross
-        val arm = dpadRadius * 0.36f
-        drawDpadArm(canvas, dpadCenterX - arm, dpadBounds.top, dpadCenterX + arm, dpadCenterY, PSP_CTRL_UP, "▲")
-        drawDpadArm(canvas, dpadCenterX - arm, dpadCenterY, dpadCenterX + arm, dpadBounds.bottom, PSP_CTRL_DOWN, "▼")
-        drawDpadArm(canvas, dpadBounds.left, dpadCenterY - arm, dpadCenterX, dpadCenterY + arm, PSP_CTRL_LEFT, "◀")
-        drawDpadArm(canvas, dpadCenterX, dpadCenterY - arm, dpadBounds.right, dpadCenterY + arm, PSP_CTRL_RIGHT, "▶")
+        // D-Pad cross (non-overlapping arms with clean center cap)
+        val arm = dpadRadius * 0.34f
+        val gap = dpadRadius * 0.04f
+        drawDpadArm(canvas, dpadCenterX - arm, dpadBounds.top, dpadCenterX + arm, dpadCenterY - arm - gap, PSP_CTRL_UP, "▲")
+        drawDpadArm(canvas, dpadCenterX - arm, dpadCenterY + arm + gap, dpadCenterX + arm, dpadBounds.bottom, PSP_CTRL_DOWN, "▼")
+        drawDpadArm(canvas, dpadBounds.left, dpadCenterY - arm, dpadCenterX - arm - gap, dpadCenterY + arm, PSP_CTRL_LEFT, "◀")
+        drawDpadArm(canvas, dpadCenterX + arm + gap, dpadCenterY - arm, dpadBounds.right, dpadCenterY + arm, PSP_CTRL_RIGHT, "▶")
+        val centerR = arm * 0.85f
+        canvas.drawCircle(dpadCenterX, dpadCenterY, centerR, paintFill)
+        canvas.drawCircle(dpadCenterX, dpadCenterY, centerR, paintStroke)
 
         // Left Analog stick
         canvas.drawCircle(analogCenterX, analogCenterY, analogRadius, paintFill)

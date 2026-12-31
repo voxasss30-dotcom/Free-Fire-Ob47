@@ -44,6 +44,11 @@ if command -v readelf >/dev/null 2>&1; then
   readelf -h -S -l "${ELF_PATH}" > "${ANALYSIS_DIR}/elf_headers.txt" 2>&1 || true
 fi
 
+# Extract real PSP SceModuleInfo & .lib.stub import NIDs (even when ELF section names are stripped)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+echo "=== Running scan_psp_imports.py ==="
+python3 "${SCRIPT_DIR}/scan_psp_imports.py" "${ELF_PATH}" "${ANALYSIS_DIR}" "${PSPRECOMP_DIR}"
+
 # Step 2: Run static recompilation using PSPRecomp's exact CLI:
 #   psp_recomp <ELF> --auto <generated_dir> [load_base_hex] [unit_span_bytes]
 RECOMP_LOG="${ANALYSIS_DIR}/recomp_output.txt"

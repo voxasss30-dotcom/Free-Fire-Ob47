@@ -6,6 +6,7 @@ plugins {
 val psprecompDir: String = (project.findProperty("psprecompDir") as String?) ?: ""
 val nativeBuildType: String = (project.findProperty("nativeBuildType") as String?) ?: "Release"
 val genOptLevel: String = (project.findProperty("genOptLevel") as String?) ?: "-O0"
+val useCcache: Boolean = ((project.findProperty("useCcache") as String?) ?: "false").toBoolean()
 
 android {
     namespace = "com.the3rdbirthday.recomp"
@@ -35,13 +36,17 @@ android {
                     "-Wextra",
                     "-Wno-unused-parameter"
                 )
-                arguments += listOf(
+                val cmakeArgs = mutableListOf(
                     "-DANDROID_STL=c++_shared",
                     "-DANDROID_ARM_NEON=TRUE",
                     "-DCMAKE_BUILD_TYPE=$nativeBuildType",
                     "-DT3B_GEN_OPT_LEVEL=$genOptLevel",
                     "-DPSPRECOMP_DIR=$psprecompDir"
                 )
+                if (useCcache) {
+                    cmakeArgs += "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+                }
+                arguments += cmakeArgs
             }
         }
     }

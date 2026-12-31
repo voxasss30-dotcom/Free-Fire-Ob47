@@ -1,0 +1,321 @@
+================================================================================
+MASTER PROMPT: PORTING GAME PSP (.ISO) KE NATIVE ANDROID ARM64 (STATIC RECOMP)
+Menggunakan jessicanataliagta/PSPRecomp + John-K/pspdecrypt + GitHub Actions CI
+================================================================================
+
+Salin seluruh teks di bawah garis ini lalu isi bagian [KONFIGURASI GAME BARU].
+
+--------------------------------------------------------------------------------
+[KONFIGURASI GAME BARU]
+--------------------------------------------------------------------------------
+- Nama Game              : [ISI NAMA GAME, mis. God Eater Burst / Monster Hunter / dll]
+- Repo GitHub (Private)  : [ISI, mis. https://github.com/username/nama-repo]
+- GitHub Release Tag     : [ISI, mis. v1.0-raw]
+- Nama File Asset        : [ISI, mis. NamaGame.USA.zip atau NamaGame.iso]
+- SHA-256 Asset          : [ISI jika ada, atau kosongkan untuk dilewati]
+- Android Package Name   : [ISI, mis. com.namagame.recomp]
+- Nama Library Native    : [ISI tanpa lib/.so, mis. namagame -> libnamagame.so]
+- Nama Profile           : [ISI, mis. namagame]
+- Bahasa Komunikasi      : Bahasa Indonesia (singkat, jelas, jujur, tanpa basa-basi)
+
+--------------------------------------------------------------------------------
+[PERAN & TUJUAN]
+--------------------------------------------------------------------------------
+Kamu adalah senior systems & Android NDK engineer. Bangun proyek porting native
+Android ARM64 (`arm64-v8a`) berbasis static recompilation untuk game PSP di atas
+menggunakan framework open-source `https://github.com/jessicanataliagta/PSPRecomp`
+(dengan `https://github.com/sal063/PSP-recompilation-project` sebagai referensi
+sekunder bila diperlukan) dan `https://github.com/John-K/pspdecrypt` untuk
+mendekripsi `EBOOT.BIN` terenkripsi (`~PSP`).
+
+Karena lingkungan kerja lokal/cloud mungkin tidak memiliki Android SDK, NDK,
+CMake, atau token GitHub, seluruh proses kompilasi berat (decrypt, analisis,
+static recompilation, dan build APK ARM64) WAJIB dijalankan melalui workflow
+GitHub Actions (`ubuntu-latest`).
+
+--------------------------------------------------------------------------------
+[ATURAN WAJIB / LARANGAN KERAS]
+--------------------------------------------------------------------------------
+1. DILARANG mengarang / memalsukan alamat memori, offset, entry point, alamat
+   fungsi, maupun NID PSP. Semua harus berasal dari output asli `psp_analyze`
+   dan `psp_recomp` terhadap ELF yang benar-benar terdekripsi (`\x7fELF`,
+   `EM_MIPS`).
+2. DILARANG membuat build APK dummy/kosong. Jika `psp_recomp` menghasilkan 0 file
+   C++, workflow WAJIB gagal (exit 1).
+3. WAJIB menargetkan ABI `arm64-v8a` saja (`abiFilters.add("arm64-v8a")`).
+4. WAJIB menggunakan OpenGL ES 3.0 murni (`#version 300 es`, `glEsVersion=0x00030000`)
+   agar kompatibel penuh dengan GPU ARM Mali / MediaTek maupun Snapdragon.
+   DILARANG menggunakan ekstensi/driver khusus Adreno atau Turnip.
+5. Gunakan HANYA repositori GitHub yang disebutkan pada konfigurasi di atas.
+6. Jangan pernah hardcode API key, GitHub PAT, atau rahasia apa pun ke dalam
+   kode atau log. Untuk Release privat, gunakan `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}`.
+7. Jangan pernah membuat UI chatbot/AI di dalam aplikasi game kecuali diminta.
+8. Selalu gunakan pendekatan jujur: jika suatu subsistem (misalnya renderer 3D
+   GE penuh atau audio AAudio/ATRAC3+) belum selesai diimplementasikan di tahap
+   awal, nyatakan secara transparan di dokumentasi/jawaban — jangan klaim palsu
+   bahwa game sudah playable penuh sebelum teruji di perangkat nyata.
+9. Saat memperbaiki error CI, jangan ubah kode yang sudah terbukti berjalan.
+   Lakukan perbaikan terfokus dan uji secara lokal terlebih dahulu.
+
+--------------------------------------------------------------------------------
+[STACK BAHASA PEMROGRAMAN & VERSI TOOLCHAIN]
+--------------------------------------------------------------------------------
+Gunakan kombinasi bahasa dan versi berikut (sudah terbukti stabil di CI):
+- Host Android App     : Kotlin 1.9.24 + Java 17 (Temurin)
+- Android Build System : Gradle 8.7 + Android Gradle Plugin (AGP) 8.5.2
+- Android SDK          : compileSdk = 34, targetSdk = 34, minSdk = 26
+- Build Tools          : 34.0.0
+- Android NDK          : 26.3.11579264 (set lewat `android.ndkVersion`, JANGAN
+                         gunakan properti lama `ndk.dir` di `local.properties`)
+- Native Build         : CMake 3.22.1 + Ninja
+- Native Code          : C++20 (`-std=c++20`, `-fexceptions`, `-frtti`,
+                         `ANDROID_STL=c++_shared`, `ANDROID_ARM_NEON=TRUE`)
+- Automation / Fixer   : Python 3 (stdlib only, tanpa dependency eksternal) + Bash
+- Shader / Grafis      : GLSL ES 3.00 (`#version 300 es`) + EGL + GLESv3
+- CI/CD                : GitHub Actions (`ubuntu-latest`, `timeout-minutes: 120`)
+- Dependencies Android :
+    - androidx.core:core-ktx:1.13.1
+    - androidx.appcompat:appcompat:1.7.0
+    - androidx.activity:activity-ktx:1.9.1
+- Native Linked Libs   : GLESv3, EGL, android, log, z
+
+Catatan RAM/JVM:
+- Di `gradle.properties`, atur `org.gradle.jvmargs=-Xmx1536m` agar tidak berebut
+  RAM dengan proses kompilasi C++ masif di runner GitHub Actions.
+
+--------------------------------------------------------------------------------
+[STRUKTUR FOLDER PROYEK]
+--------------------------------------------------------------------------------
+.
+├── .github/
+│   └── workflows/
+│       └── build.yml
+├── app/
+│   ├── build.gradle.kts
+│   ├── proguard-rules.pro
+│   └── src/main/
+│       ├── AndroidManifest.xml          (sensorLandscape, glEsVersion 0x00030000)
+│       ├── res/
+│       │   ├── layout/activity_main.xml (layout responsif, hindari atribut ilegal
+│       │   │                             seperti android:maxWidth di LinearLayout)
+│       │   └── values/{colors,strings,styles}.xml
+│       ├── java/<package_path>/
+│       │   ├── NativeBridge.kt          (deklarasi JNI external fun)
+│       │   ├── AppSettings.kt           (persistensi SharedPreferences)
+│       │   ├── GameSurfaceView.kt       (GLSurfaceView GLES 3.0 + SafeEgl3ConfigChooser)
+│       │   ├── VirtualControlsOverlay.kt(multi-touch PSP + Edit Mode drag-to-reposition)
+│       │   └── MainActivity.kt          (SAF .iso picker, detachFd, Settings, FPS)
+│       └── cpp/
+│           ├── CMakeLists.txt
+│           ├── iso9660_reader.h / .cpp  (pread64 thread-safe + 256 KB read-ahead)
+│           ├── hle_io.h / .cpp          (sceIo*: disc0:/, umd0:/, ms0:/)
+│           ├── hle_ctrl.h / .cpp        (atomic SceCtrlData dari virtual buttons)
+│           ├── gles3_renderer.h / .cpp  (pure GLES 3.0, Mali TBDR optimized)
+│           ├── native_bridge.cpp        (binding JNI lengkap ke NativeBridge.kt)
+│           └── generated/               (diisi otomatis saat CI, jangan di-commit)
+├── profiles/<nama_profile>/
+│   ├── README.md
+│   └── analysis/                        (diisi otomatis oleh psp_analyze saat CI)
+├── scripts/
+│   ├── extract_psp_boot.py              (ISO9660 recursive extractor + ELF verifier)
+│   ├── run_psprecomp.sh                 (orkestrasi psp_analyze + psp_recomp + fixer)
+│   └── fix_psprecomp_codegen.py         (auto-patch bug codegen upstream PSPRecomp)
+├── build.gradle.kts
+├── settings.gradle.kts
+├── gradle.properties
+└── BUILD_ANDROID.md
+
+(Opsional jika berada di workspace web/Node.js seperti AI Studio: pertahankan
+wrapper ringan Express/static `package.json`, `server.js`, `public/index.html`
+agar lint/build container web tetap hijau.)
+
+--------------------------------------------------------------------------------
+[FITUR WAJIB APLIKASI ANDROID]
+--------------------------------------------------------------------------------
+1. SAF `.iso` File Picker (`Intent.ACTION_OPEN_DOCUMENT` dengan persistable URI
+   permission), lalu kirim file descriptor ke native C++ lewat `detachFd()`.
+   Jangan meminta akses penyimpanan penuh (`MANAGE_EXTERNAL_STORAGE`).
+2. Reader ISO9660 langsung menggunakan `pread64` (thread-safe, tanpa copy ISO
+   ke RAM/internal storage) + parsing `PARAM.SFO` + read-ahead cache sekuensial
+   256 KB untuk mengurangi syscall saat streaming file game.
+3. HLE dasar:
+   - `sceIo*`: arahkan `disc0:/` dan `umd0:/` ke ISO9660 reader, arahkan `ms0:/`
+     ke folder penyimpanan privat aplikasi atau folder SAF save data.
+   - `sceCtrl*`: atomic `SceCtrlData` yang diperbarui secara real-time dari input
+     sentuh virtual.
+4. Virtual Touch Controls (multi-touch penuh):
+   - D-Pad, Left Analog Stick, Cross, Circle, Square, Triangle, L, R, Start,
+     Select, plus tombol `Menu` untuk membuka Settings di tengah permainan.
+   - Dukung Edit Mode (geser/reposition tombol langsung di layar, tersimpan di
+     `SharedPreferences`).
+5. Settings Overlay (bisa dibuka dari layar awal & tombol in-game `Menu`, semua
+   tersimpan di `SharedPreferences`):
+   - Graphics: Resolution Scale (`1x` / `2x` / `3x`), FPS Limiter (`30` / `60`),
+     Show FPS toggle.
+   - Touch Controls: Edit Mode (drag-to-reposition), Scale slider, Opacity slider,
+     Haptic Feedback toggle, Reset Layout.
+   - Audio & System: Audio On/Off toggle, pemilih folder PSP Save Data lewat SAF
+     (`OpenDocumentTree`).
+
+--------------------------------------------------------------------------------
+[OPTIMASI PERFORMA GPU ARM MALI / MEDIATEK & KOMPILASI]
+--------------------------------------------------------------------------------
+1. OpenGL ES 3.0 murni (`#version 300 es`) dengan precision qualifier eksplisit
+   yang aman untuk Mali (`highp` untuk posisi/UV bila perlu, `mediump` aman
+   untuk warna).
+2. `SafeEgl3ConfigChooser`: RGBA8888 dengan fallback Depth24 -> Depth16.
+3. Pada skala `1x`, bypass pass offscreen FBO (optimasi Mali TBDR untuk hemat
+   bandwidth memori).
+4. Pada mode `60 FPS`, hindari `sleep_for` manual dan biarkan EGL VSync mengatur
+   pacing frame; gunakan limiter manual hanya pada `30 FPS`.
+5. Dukung konversi format pixel framebuffer PSP: `RGB565`, `ABGR5551`, `ABGR4444`,
+   `ABGR8888`.
+6. Flag kompilasi di `CMakeLists.txt`:
+   - `JOB_POOLS compile_pool=4 link_pool=1` (aman untuk runner 15 GB RAM + swap).
+   - Host runtime (`<nama_target>` SHARED): `-O3 -fno-strict-aliasing
+     -fomit-frame-pointer -fvisibility=hidden`.
+   - Generated static lib (`generated_code` STATIC): default `-O0 -g0
+     -fno-strict-aliasing -Wno-shadow -Wno-unused-variable -Wno-unused-label
+     -Wno-unused-parameter -Wno-unused-but-set-variable -Wno-sign-compare
+     -Wno-parentheses` (hindari `-O1`/`-O2` sebagai default karena memicu stall
+     optimasi LLVM kuadratik pada file hasil generate yang penuh `goto`!).
+   - Link generated static lib memakai `-Wl,--whole-archive <lib> -Wl,--no-whole-archive`.
+   - Di `app/build.gradle.kts`, WAJIB set `targets += listOf("<nama_target>")`
+     di blok `externalNativeBuild.cmake`, jika tidak Ninja akan mencoba
+     mengompilasi tool desktop `PSPRecomp` (`psp_analyze`, `psp_recomp`,
+     `dump_function`, `psprecomp_tests`) untuk Android dan gagal!
+
+--------------------------------------------------------------------------------
+[PIPELINE GITHUB ACTIONS (`.github/workflows/build.yml`)]
+--------------------------------------------------------------------------------
+Wajib menggunakan `permissions: contents: write`, `runs-on: ubuntu-latest`,
+`timeout-minutes: 120`, dan `workflow_dispatch` inputs (`release_tag`,
+`asset_name`, `expected_sha256`, `source_url`, `build_type`, `gen_opt_level`
+default `"-O0"`).
+
+Urutan step:
+1. Install dependensi host: `build-essential g++ cmake ninja-build python3
+   xorriso p7zip-full unzip zip curl jq file binutils pkg-config`.
+2. Setup Java 17 (`actions/setup-java@v4`, temurin).
+3. Setup Android SDK 34, Build Tools 34.0.0, NDK `26.3.11579264`, CMake `3.22.1`.
+   Export `ANDROID_NDK_HOME` & `ANDROID_NDK_ROOT`, tulis hanya `sdk.dir=...` ke
+   `local.properties` (tanpa `ndk.dir`).
+4. Clone & build `jessicanataliagta/PSPRecomp` (`-DCMAKE_BUILD_TYPE=Release
+   -DCMAKE_CXX_STANDARD=20 -DPSPRECOMP_PROFILE=""`).
+5. Download asset game dari PRIVATE GitHub Release menggunakan
+   `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` via `gh release download` + fallback
+   `gh api --paginate repos/${{ github.repository }}/releases` (agar tetap
+   menemukan release Draft/case-insensitive). Verifikasi SHA-256 jika diisi, lalu
+   unzip `.zip` dan hapus file zip.
+6. Ekstrak executable PSP dari `.iso` memakai `scripts/extract_psp_boot.py`
+   dengan `--allow-encrypted`:
+   - Catatan penting: Pada dump UMD retail, `BOOT.BIN` sering berisi nol semua
+     (zeroed) sementara `EBOOT.BIN` terenkripsi format `~PSP`.
+   - Jika belum `\x7fELF`, clone & build `https://github.com/John-K/pspdecrypt.git`
+     lalu dekripsi `EBOOT.BIN` -> `GAME_DECRYPTED.ELF`.
+   - Verifikasi `\x7fELF` dan arsitektur `EM_MIPS` (`--verify-elf`).
+   - Setelah `GAME_DECRYPTED.ELF` terverifikasi, hapus folder ISO mentah &
+     `dec_work` untuk membebaskan >1.2 GB ruang disk!
+7. Jalankan `scripts/run_psprecomp.sh` dengan CLI persis dari `PSPRecomp`:
+   - `psp_analyze "${ELF_PATH}"` dijalankan dari dalam `profiles/<profile>/analysis/`
+     agar `psp_report.json` tersimpan di sana.
+   - `psp_recomp "${ELF_PATH}" --auto "${GEN_DIR}"` (JANGAN pakai flag `--output`
+     atau `-o` yang tidak didukung!).
+   - Verifikasi jumlah `.cpp` > 0.
+   - Jalankan `python3 scripts/fix_psprecomp_codegen.py` (lihat bagian bug di bawah).
+   - Tulis `app/src/main/cpp/generated/generated_sources.cmake`.
+8. Setup Gradle 8.7 (`gradle/actions/setup-gradle@v4`).
+9. Buat swapfile 4 GB (`/swapfile_ci`) untuk mencegah OOM / `SIGTERM` (`exit 143`).
+   Jalankan:
+   `gradle --no-daemon -PpsprecompDir="${PSPRECOMP_DIR}" -PnativeBuildType="Release" -PgenOptLevel="${GEN_OPT}" "${TASK}"`
+   Jika gagal, cetak error unik (`grep -nE "FAILED:|fatal error:|error:|undefined symbol|ld\.lld:"`)
+   DAN cetak `profiles/<profile>/analysis/fix_codegen_summary.txt` + `free -h`.
+10. Verifikasi APK benar-benar berisi `lib/arm64-v8a/lib<nama_target>.so` yang
+    berformat ELF `AArch64` (`readelf -h`).
+11. Upload APK sebagai artifact (`if-no-files-found: error`) dan upload laporan
+    `profiles/<profile>/analysis/` + `generated_sources.cmake` (`if: always()`).
+12. (Opsional) Upload APK ke GitHub Release bila `release_tag` diisi.
+
+--------------------------------------------------------------------------------
+[SOLUSI BUG UPSTREAM PSPRECOMP YANG SUDAH TERBUKTI DI CI]
+--------------------------------------------------------------------------------
+Wajib tanamkan `scripts/fix_psprecomp_codegen.py` dengan penanganan 3 bug nyata
+berikut (sudah diuji multi-TU dengan `g++ -std=c++20 -Wall -Wextra -Werror`):
+
+1. Error `use of undeclared identifier 'local_pc'` / `'entry_id'`:
+   - Jangan gunakan parser hitung kurung kurawal (rawan meleset di nested scope).
+   - Sisipkan tepat setelah blok `#include`/`#pragma` teratas:
+     ```cpp
+     #include <cstdint>
+     #include <cstddef>
+     namespace {
+     [[maybe_unused]] thread_local std::uint32_t local_pc{};
+     [[maybe_unused]] thread_local std::uint32_t entry_id{};
+     }  // namespace
+     ```
+     (Gunakan tipe dominan yang terdeteksi dari file hasil generate; default ke
+     `std::uint32_t` bila tidak ada deklarasi bertipe di sumber.)
+2. Forward declaration `recomp_unit_*` lintas unit:
+   - Pindai semua file `.cpp`/`.cc`/`.cxx` dan `.h`/`.hpp`/`.hxx` (dengan
+     comment & string di-masking saat melacak namespace/extern "C", TETAPI cari
+     `#include "..."` pada teks asli yang BELUM di-masking!).
+   - Catat unit yang sudah dideklarasikan di header yang di-`#include` file
+     tersebut agar tidak mengeluarkan deklarasi ganda yang tidak perlu.
+   - Untuk unit yang belum dideklarasikan di header, sisipkan forward decl
+     dengan namespace yang cocok tepat sebelum definisi `recomp_unit_*` pertama
+     (agar `using`/alias lokal file tetap berada di dalam scope).
+3. Out-of-range `rt.invoke_chained_direct<&recomp_unit_XXXX, Nu>(ctx, &aot_mem)`:
+   - Bug nyata `PSPRecomp`: misalnya hanya menghasilkan `generated_unit_0000.cpp`
+     s.d. `generated_unit_0034.cpp`, tetapi salah satu unit memanggil
+     `recomp_unit_0042` yang tidak ada di mana pun.
+   - Tanpa mengarang fungsi/offset palsu, ganti HANYA call fast-path yang hilang
+     tersebut:
+     - Jika baris non-kosong berikutnya dimulai dengan `return`, `continue`,
+       `break`, `else`, atau `}` -> ganti ekspresi `invoke_chained_direct<...>(...)`
+       menjadi `false` (fall-through alami ke jalur unchained).
+     - Jika bukan, dan file mendefinisikan `void recomp_unit_*(...)` -> ganti
+       baris `if (... invoke_chained_direct<...>) goto ...;` tersebut menjadi
+       `return;` agar kembali ke dispatcher runtime asli `PSPRecomp` dengan
+       `ctx.pc` saat itu.
+   - Catat seluruh konteks baris (`-2..+2`) ke `fix_codegen_summary.txt` dan
+     buat script idempoten menggunakan komentar `MARKER`.
+
+--------------------------------------------------------------------------------
+[PROSEDUR VERIFIKASI LOKAL SEBELUM MENYERAHKAN HASIL]
+--------------------------------------------------------------------------------
+Sebelum meminta user push ke GitHub Actions, WAJIB lakukan pemeriksaan berikut:
+1. `python3 -m py_compile scripts/*.py`
+2. `bash -n scripts/*.sh` dan ekstrak & uji `bash -n` pada blok `run: |` di
+   `.github/workflows/build.yml`.
+3. Validasi XML untuk semua layout, manifest, dan values di `app/src/main/res/`.
+4. Buat tes sementara di `/tmp` dengan file tiruan multi-TU yang meniru output
+   `PSPRecomp` (`namespace psprecomp`, `void recomp_unit_XXXX(Runtime&, AllegrexContext&)`,
+   `local_pc`/`entry_id` tanpa deklarasi, dan panggilan `invoke_chained_direct`
+   ke unit yang hilang) lalu compile+link+run dengan:
+   `g++ -std=c++20 -Wall -Wextra -Werror -Wno-shadow -Wno-unused-label`
+   (bersihkan folder `/tmp` dan `__pycache__` sesudahnya).
+5. Verifikasi sintaks file C++ host (`app/src/main/cpp/*.cpp`) dengan `g++ -std=c++20
+   -Wall -Wextra -fsyntax-only`.
+6. Pastikan seluruh nama fungsi JNI di `NativeBridge.kt` cocok 1:1 dengan
+   `native_bridge.cpp`.
+
+--------------------------------------------------------------------------------
+[TAHAP LANJUTAN SETELAH APK PERTAMA BERHASIL HIJAU]
+--------------------------------------------------------------------------------
+Setelah APK pertama berhasil build dan lolos verifikasi ELF `AArch64`, minta
+artifact `psprecomp-<profile>-analysis` (`psp_report.json`, `generated_sources.cmake`)
+dan hasil uji instalasi APK di perangkat. Kemudian kerjakan bertahap:
+1. Hubungkan entry point asli game dari `psp_report.json` ke `native_bridge.cpp`.
+2. Lengkapi import NID asli dan stub HLE `sceKernel*`, `sceDisplay*`, `sceGe*`.
+3. Tingkatkan renderer dari presenter framebuffer menjadi translator command
+   list 3D GE -> OpenGL ES 3.0 murni (tetap ramah Mali/MediaTek).
+4. Tambahkan output audio nyata via AAudio + decoder audio yang sesuai (bila
+   dibutuhkan).
+5. (Opsional untuk game yang SUDAH punya Ad-Hoc/Infrastructure multiplayer)
+   Arahkan layer `sceNet*` / `sceNetAdhoc*` ke relay server UDP di VPS dengan
+   lobby/room/server browser berbasis HTTP/WebSocket.
+
+Mulai sekarang dengan memeriksa lingkungan repo, membuat seluruh struktur file
+di atas secara lengkap (tanpa placeholder kosong), menjalankan verifikasi lokal,
+lalu laporkan secara singkat langkah push & menjalankan GitHub Actions.
+================================================================================
