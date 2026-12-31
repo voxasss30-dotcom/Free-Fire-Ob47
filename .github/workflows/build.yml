@@ -31,6 +31,15 @@ on:
         options:
           - debug
           - release
+      gen_opt_level:
+        description: "Optimization flag for generated PSP C++ (-O0 = fast ~3-8m CI build, -O1 = slower tuned runtime)"
+        required: false
+        type: choice
+        default: "-O0"
+        options:
+          - "-O0"
+          - "-O1"
+          - "-O2"
   push:
     branches:
       - main
@@ -59,7 +68,7 @@ permissions:
 jobs:
   build-android-arm64:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
 
     steps:
       - name: Checkout Free-Fire-Ob47 repository
@@ -337,9 +346,12 @@ jobs:
           fi
           GRADLE_LOG="${GITHUB_WORKSPACE}/work/gradle_build.log"
           mkdir -p "${GITHUB_WORKSPACE}/work"
+          GEN_OPT="${{ inputs.gen_opt_level || '-O0' }}"
+          echo "Compiling generated PSPRecomp code with ${GEN_OPT} -g0 (compile_pool=4)"
           if ! gradle --no-daemon \
             -PpsprecompDir="${PSPRECOMP_DIR}" \
             -PnativeBuildType="Release" \
+            -PgenOptLevel="${GEN_OPT}" \
             "${TASK}" 2>&1 | tee "${GRADLE_LOG}"; then
             echo "=== EXACT COMPILER / NINJA ERRORS (FIRST 80 UNIQUE) ==="
             grep -nE "FAILED:|fatal error:|error:|undefined symbol|ld\.lld:" "${GRADLE_LOG}" | head -n 80 || true

@@ -5,10 +5,13 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Prevent OOM/SIGTERM (exit 143) on 7 GB CI runners when compiling 26k+ generated PSP functions
-set_property(GLOBAL PROPERTY JOB_POOLS compile_pool=2 link_pool=1)
+# The GitHub Actions runner has 15 GB RAM + 7 GB swap; compile with 4 jobs safely.
+set_property(GLOBAL PROPERTY JOB_POOLS compile_pool=4 link_pool=1)
 set(CMAKE_JOB_POOL_COMPILE compile_pool)
 set(CMAKE_JOB_POOL_LINK link_pool)
+
+# Optimization level for huge psp_recomp-generated C++ units (default -O0 for fast CI build; use -O1/-O2 for tuned release)
+set(T3B_GEN_OPT_LEVEL "-O0" CACHE STRING "Optimization flag for generated PSPRecomp code")
 
 # Path passed by GitHub Actions (-DPSPRECOMP_DIR=...) pointing to cloned PSPRecomp repo root
 set(PSPRECOMP_DIR "" CACHE PATH "Path to PSPRecomp repository root")
@@ -48,8 +51,8 @@ if(NOT PSPRECOMP_CORE_TARGET AND PSPRECOMP_DIR AND EXISTS "${PSPRECOMP_DIR}/src"
     endif()
 endif()
 
-# Compile generated translation units cleanly in a dedicated static library with -O1 -g0
-# so thousands of recompiled PSP functions build quickly without exhausting runner RAM
+# Compile generated translation units cleanly in a dedicated static library with ${T3B_GEN_OPT_LEVEL} -g0
+# Using -O0 avoids quadratic LLVM optimization stalls on massive goto-heavy PSPRecomp units.
 set(GENERATED_LIB_TARGET "")
 if(PSPRECOMP_HAS_GENERATED_GAME_CODE AND PSPRECOMP_GENERATED_SOURCES)
     add_library(t3b_generated_code STATIC ${PSPRECOMP_GENERATED_SOURCES})
@@ -63,7 +66,7 @@ if(PSPRECOMP_HAS_GENERATED_GAME_CODE AND PSPRECOMP_GENERATED_SOURCES)
         target_link_libraries(t3b_generated_code PUBLIC ${PSPRECOMP_CORE_TARGET})
     endif()
     target_compile_options(t3b_generated_code PRIVATE
-        -O1
+        ${T3B_GEN_OPT_LEVEL}
         -g0
         -fno-strict-aliasing
         -Wno-shadow
