@@ -84,6 +84,8 @@ set(HOST_SOURCES
     iso9660_reader.cpp
     hle_io.cpp
     hle_ctrl.cpp
+    hle_system.cpp
+    aaudio_backend.cpp
     gles3_renderer.cpp
     native_bridge.cpp
 )
@@ -120,6 +122,7 @@ endif()
 target_link_libraries(3rdbirthday PRIVATE
     GLESv3
     EGL
+    aaudio
     android
     log
     z

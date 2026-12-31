@@ -8,9 +8,11 @@
 #include <string>
 #include <thread>
 
+#include "aaudio_backend.h"
 #include "gles3_renderer.h"
 #include "hle_ctrl.h"
 #include "hle_io.h"
+#include "hle_system.h"
 #include "iso9660_reader.h"
 
 #define LOG_TAG "T3B_NATIVE"
@@ -24,6 +26,8 @@ struct EngineState {
     t3b::HleIo io{iso};
     t3b::HleCtrl ctrl;
     t3b::Gles3Renderer renderer;
+    t3b::HleSystem system{renderer};
+    t3b::AAudioBackend audio;
     std::atomic<bool> running{false};
     std::atomic<bool> paused{false};
     std::atomic<bool> audio_enabled{true};
@@ -162,6 +166,11 @@ Java_com_the3rdbirthday_recomp_NativeBridge_nativeStartGame(JNIEnv* /*env*/, job
         LOGI("ISO executable: %s (format=%s, size=%lld)",
              found_exec.c_str(), exec_kind.c_str(), static_cast<long long>(st.size));
 
+        // Initialize PSP hardware memory map (heap starts cleanly after real seg1 BSS end 0x08CB39C0)
+        e.system.Reset(kSeg1Runtime + kSeg1MemSize);
+        e.audio.SetEnabled(e.audio_enabled.load(std::memory_order_relaxed));
+        e.audio.Start();
+
 #if PSPRECOMP_HAS_GAME_CODE
         SetStatus("Siap boot " + e.iso.GetDiscId() + " (" + exec_kind + " @ 0x08AF9774)");
 #else
@@ -174,8 +183,9 @@ Java_com_the3rdbirthday_recomp_NativeBridge_nativeStartGame(JNIEnv* /*env*/, job
             }
             t3b::SceCtrlData pad{};
             e.ctrl.SceCtrlReadBufferPositive(&pad, 1);
-            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            e.system.SceDisplayWaitVblankStart();
         }
+        e.audio.Stop();
     });
     return JNI_TRUE;
 }
@@ -210,13 +220,17 @@ JNIEXPORT void JNICALL
 Java_com_the3rdbirthday_recomp_NativeBridge_nativeUpdateSettings(
     JNIEnv* /*env*/, jobject /*thiz*/, jint resolutionScale, jint frameLimitFps, jboolean audioEnabled) {
     auto& e = Engine();
+    const int fps = static_cast<int>(frameLimitFps);
+    const bool audio_on = (audioEnabled == JNI_TRUE);
     e.renderer.SetResolutionScale(static_cast<int>(resolutionScale));
-    e.renderer.SetFrameLimitFps(static_cast<int>(frameLimitFps));
-    e.audio_enabled.store(audioEnabled == JNI_TRUE, std::memory_order_relaxed);
+    e.renderer.SetFrameLimitFps(fps);
+    e.system.SetTargetFps(fps);
+    e.audio_enabled.store(audio_on, std::memory_order_relaxed);
+    e.audio.SetEnabled(audio_on);
     LOGI("Settings applied: scale=%dx, fps=%d, audio=%d",
          static_cast<int>(resolutionScale),
-         static_cast<int>(frameLimitFps),
-         audioEnabled == JNI_TRUE ? 1 : 0);
+         fps,
+         audio_on ? 1 : 0);
 }
 
 JNIEXPORT void JNICALL
@@ -236,12 +250,16 @@ Java_com_the3rdbirthday_recomp_NativeBridge_nativeGetCurrentFps(JNIEnv* /*env*/,
 
 JNIEXPORT void JNICALL
 Java_com_the3rdbirthday_recomp_NativeBridge_nativePause(JNIEnv* /*env*/, jobject /*thiz*/) {
-    Engine().paused.store(true);
+    auto& e = Engine();
+    e.paused.store(true);
+    e.audio.SetPaused(true);
 }
 
 JNIEXPORT void JNICALL
 Java_com_the3rdbirthday_recomp_NativeBridge_nativeResume(JNIEnv* /*env*/, jobject /*thiz*/) {
-    Engine().paused.store(false);
+    auto& e = Engine();
+    e.paused.store(false);
+    e.audio.SetPaused(false);
 }
 
 JNIEXPORT void JNICALL
@@ -251,6 +269,7 @@ Java_com_the3rdbirthday_recomp_NativeBridge_nativeDestroy(JNIEnv* /*env*/, jobje
     if (e.game_thread.joinable()) {
         e.game_thread.join();
     }
+    e.audio.Stop();
     e.renderer.Release();
 }
 
