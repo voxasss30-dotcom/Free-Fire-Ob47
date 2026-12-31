@@ -60,6 +60,7 @@ if(PSPRECOMP_HAS_GENERATED_GAME_CODE AND PSPRECOMP_GENERATED_SOURCES)
     target_compile_options(t3b_generated_code PRIVATE
         -O1
         -fno-strict-aliasing
+        -Wno-shadow
         -Wno-unused-variable
         -Wno-unused-label
         -Wno-unused-parameter
