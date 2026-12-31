@@ -105,7 +105,7 @@ jobs:
           echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=${ANDROID_SDK_ROOT}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
           echo "local.properties sdk.dir=${ANDROID_SDK_ROOT}"
-          printf "sdk.dir=%s\nndk.dir=%s\n" "${ANDROID_SDK_ROOT}" "${ANDROID_SDK_ROOT}/ndk/${ANDROID_NDK_VERSION}" > local.properties
+          printf "sdk.dir=%s\n" "${ANDROID_SDK_ROOT}" > local.properties
 
       - name: Clone and build PSPRecomp tools (psp_analyze & psp_recomp)
         run: |
@@ -298,6 +298,9 @@ jobs:
           python3 scripts/extract_psp_boot.py --verify-elf "${GAME_ELF}"
           echo "GAME_ELF_PATH=${GAME_ELF}" >> "$GITHUB_ENV"
           ls -lh "${EXTRACTED_DIR}"
+          # Free ~1.2+ GB disk space now that GAME_DECRYPTED.ELF is verified
+          rm -rf "${GAME_INPUT_DIR}" "${EXTRACTED_DIR}/dec_work" || true
+          df -h /
 
       - name: Run PSPRecomp analysis & C++ codegen (profile 3rd_birthday)
         run: |
@@ -316,6 +319,16 @@ jobs:
       - name: Build Android ARM64 APK (lib3rdbirthday.so + Java/Kotlin host)
         run: |
           set -euo pipefail
+          # Add 4 GB swapfile to prevent OOM/SIGTERM (exit 143) when compiling 26k+ generated functions
+          if [[ ! -f /swapfile_ci ]]; then
+            sudo fallocate -l 4G /swapfile_ci 2>/dev/null || sudo dd if=/dev/zero of=/swapfile_ci bs=1M count=4096 status=none || true
+            sudo chmod 600 /swapfile_ci 2>/dev/null || true
+            sudo mkswap /swapfile_ci >/dev/null 2>&1 || true
+            sudo swapon /swapfile_ci >/dev/null 2>&1 || true
+          fi
+          free -h
+          df -h /
+
           VARIANT="${{ inputs.build_type || 'debug' }}"
           if [[ "${VARIANT}" == "release" ]]; then
             TASK="assembleRelease"
@@ -330,6 +343,7 @@ jobs:
             "${TASK}" 2>&1 | tee "${GRADLE_LOG}"; then
             echo "=== EXACT COMPILER / NINJA ERRORS (FIRST 80 UNIQUE) ==="
             grep -nE "FAILED:|fatal error:|error:|undefined symbol|ld\.lld:" "${GRADLE_LOG}" | head -n 80 || true
+            free -h
             exit 1
           fi
 
