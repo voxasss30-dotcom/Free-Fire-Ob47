@@ -55,8 +55,8 @@ constexpr uint32_t kPspUmdReadable = 0x20u;
 // Synthetic low-user-RAM addresses (< kLoadBase 0x08804000) for bootstrap & exit trampolines
 constexpr uint32_t kBootstrapTrampolineAddr = 0x08800100u;
 constexpr uint32_t kExitTrampolineAddr = 0x08800108u;
-constexpr uint32_t kInitialMainStackTop = 0x09FFF000u;
-constexpr uint32_t kInitialMainArgAddr = 0x09FFF800u;
+constexpr uint32_t kInitialMainStackTop = 0x09F80000u;
+constexpr uint32_t kInitialMainArgAddr = 0x09F80800u;
 
 struct SharedDiagState {
     mutable std::mutex mutex;
@@ -68,7 +68,7 @@ struct SharedDiagState {
     void PushEvent(const std::string& msg) {
         std::lock_guard<std::mutex> lock(mutex);
         events.push_back(msg);
-        while (events.size() > 16) {
+        while (events.size() > 24) {
             events.pop_front();
         }
         diag.recent_events.assign(events.begin(), events.end());
@@ -398,8 +398,8 @@ void BootstrapTrampoline(psprecomp::Runtime& rt, psprecomp::AllegrexContext& ctx
         main_t.name = "crt0_main";
         main_t.entry = kUlus10567EntryRuntime;
         main_t.prio = 32;
-        main_t.stack_base = 0x09EFF000u;
-        main_t.stack_size = 0x00100000u;
+        main_t.stack_base = 0x09F40000u;
+        main_t.stack_size = 0x00040000u;
         main_t.stack_top = kInitialMainStackTop;
         main_t.status = ThreadStatus::Running;
         main_t.ctx = ctx;
@@ -444,7 +444,22 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
         ds.diag.total_hle_calls++;
         std::ostringstream oss;
         oss << lib << "::" << (name.empty() ? "unresolved" : name);
+        if (name.empty()) {
+            oss << "(0x" << std::hex << std::uppercase << stub.nid << ")";
+        }
         ds.diag.last_hle_call = oss.str();
+        if (ds.diag.total_hle_calls <= 32u) {
+            std::ostringstream ev;
+            ev << "#" << ds.diag.total_hle_calls << " " << ds.diag.last_hle_call
+               << " a0=0x" << std::hex << std::uppercase << a0
+               << " sp=0x" << ctx.gpr[29]
+               << " ra=0x" << ctx.gpr[31];
+            ds.events.push_back(ev.str());
+            while (ds.events.size() > 24) {
+                ds.events.pop_front();
+            }
+            ds.diag.recent_events.assign(ds.events.begin(), ds.events.end());
+        }
         if (ds.diag.total_hle_calls == 1 || (ds.diag.total_hle_calls % 10000u) == 0u) {
             ds.short_status = "HLE #" + std::to_string(ds.diag.total_hle_calls) + " " + ds.diag.last_hle_call;
         }
@@ -1055,6 +1070,31 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
             SetRet32(ctx, 0u);
             return false;
         }
+        if (name == "sceRtcSetTick") {
+            if (a0 && IsGuestAddrReadable(a0)) {
+                uint64_t ticks = 0;
+                if (a1 && IsGuestAddrReadable(a1)) {
+                    ticks = static_cast<uint64_t>(mem.aot_load32(a1)) |
+                            (static_cast<uint64_t>(mem.aot_load32(a1 + 4u)) << 32u);
+                }
+                const std::time_t unix_sec = static_cast<std::time_t>(ticks / 1000000ull);
+                std::tm tm_val{};
+#if defined(_WIN32)
+                gmtime_s(&tm_val, &unix_sec);
+#else
+                gmtime_r(&unix_sec, &tm_val);
+#endif
+                mem.aot_store16(a0 + 0u, static_cast<uint16_t>(tm_val.tm_year + 1900));
+                mem.aot_store16(a0 + 2u, static_cast<uint16_t>(tm_val.tm_mon + 1));
+                mem.aot_store16(a0 + 4u, static_cast<uint16_t>(tm_val.tm_mday));
+                mem.aot_store16(a0 + 6u, static_cast<uint16_t>(tm_val.tm_hour));
+                mem.aot_store16(a0 + 8u, static_cast<uint16_t>(tm_val.tm_min));
+                mem.aot_store16(a0 + 10u, static_cast<uint16_t>(tm_val.tm_sec));
+                mem.aot_store32(a0 + 12u, static_cast<uint32_t>(ticks % 1000000ull));
+            }
+            SetRet32(ctx, 0u);
+            return false;
+        }
         if (name == "sceRtcGetAccumulativeTime") {
             SetRet64(ctx, static_cast<uint64_t>(st.boot->system.SceKernelGetSystemTimeWide()));
             return false;
@@ -1171,6 +1211,7 @@ void RuntimeHost::RunGame(BootContext& ctx) {
         auto elf = psprecomp::Elf32Image::from_bytes(ctx.elf_bytes, ctx.elf_source);
         const auto reloc = elf.load_and_relocate(rt.memory(), kUlus10567LoadBase);
         const uint32_t entry = elf.runtime_entry(kUlus10567LoadBase);
+        std::vector<uint8_t>().swap(ctx.elf_bytes);  // Free ~4.5 MB ELF buffer once relocated into guest RAM
 
         RegisterGeneratedCode(rt);
         RegisterAllStubs(rt);
@@ -1219,12 +1260,47 @@ void RuntimeHost::RunGame(BootContext& ctx) {
             g_active = nullptr;
         }
     } catch (const std::exception& ex) {
-        std::lock_guard<std::mutex> lock(g_active_mutex);
-        g_active = nullptr;
-        const std::string msg = std::string("Exception: ") + ex.what();
-        DiagState().SetShortStatus(msg);
-        DiagState().PushEvent(msg);
-        T3B_LOGE("RuntimeHost exception: %s", ex.what());
+        {
+            std::lock_guard<std::mutex> lock(g_active_mutex);
+            g_active = nullptr;
+        }
+        std::string full_msg;
+        {
+            auto& ds = DiagState();
+            std::lock_guard<std::mutex> lock(ds.mutex);
+            ds.diag.runtime_active = false;
+            ds.diag.stop_reason = ex.what();
+            std::ostringstream oss;
+            oss << "Exception: " << ex.what() << "\n"
+                << "HLE Calls: " << ds.diag.total_hle_calls
+                << " | Last: " << (ds.diag.last_hle_call.empty() ? "none" : ds.diag.last_hle_call);
+            if (!ds.diag.unhandled_nids.empty()) {
+                oss << "\nUnhandled: " << ds.diag.unhandled_nids.front();
+            }
+            if (!ds.diag.recent_events.empty()) {
+                oss << "\nTrace:";
+                const size_t start = ds.diag.recent_events.size() > 6 ? ds.diag.recent_events.size() - 6 : 0;
+                for (size_t i = start; i < ds.diag.recent_events.size(); ++i) {
+                    oss << "\n  " << ds.diag.recent_events[i];
+                }
+            }
+            full_msg = oss.str();
+            ds.short_status = full_msg;
+        }
+        DiagState().PushEvent(std::string("Exception: ") + ex.what());
+        T3B_LOGE("RuntimeHost exception: %s", full_msg.c_str());
+    } catch (...) {
+        {
+            std::lock_guard<std::mutex> lock(g_active_mutex);
+            g_active = nullptr;
+        }
+        auto& ds = DiagState();
+        std::lock_guard<std::mutex> lock(ds.mutex);
+        ds.diag.runtime_active = false;
+        ds.diag.stop_reason = "unknown native exception";
+        ds.short_status = "Exception: unknown C++ error (HLE Calls=" +
+                          std::to_string(ds.diag.total_hle_calls) + ")";
+        T3B_LOGE("RuntimeHost unknown exception");
     }
 #else
     (void)ctx;
@@ -1277,6 +1353,12 @@ std::string RuntimeHost::FormatDiagnostics() const {
         oss << "Unhandled NIDs (" << ds.diag.unhandled_nids.size() << "):\n";
         for (size_t i = 0; i < std::min<size_t>(ds.diag.unhandled_nids.size(), 8); ++i) {
             oss << "  - " << ds.diag.unhandled_nids[i] << "\n";
+        }
+    }
+    if (!ds.diag.recent_events.empty()) {
+        oss << "Recent Events:\n";
+        for (const auto& ev : ds.diag.recent_events) {
+            oss << "  " << ev << "\n";
         }
     }
     return oss.str();

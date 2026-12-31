@@ -58,26 +58,32 @@ class MainActivity : AppCompatActivity() {
     private var gameSurfaceView: GameSurfaceView? = null
     private var isoReady = false
     private var gameStarted = false
+    private var isUpdatingSettingsUi = false
 
     private val fpsHandler = Handler(Looper.getMainLooper())
     private val fpsRunnable = object : Runnable {
         override fun run() {
-            if (gameContainer.visibility == View.VISIBLE) {
-                if (settings.showFps) {
-                    val fps = NativeBridge.nativeGetCurrentFps()
-                    tvFpsBadge.visibility = View.VISIBLE
-                    tvFpsBadge.text = "${fps.roundToInt()} FPS"
+            try {
+                if (gameContainer.visibility == View.VISIBLE) {
+                    if (settings.showFps) {
+                        val fps = NativeBridge.nativeGetCurrentFps()
+                        tvFpsBadge.visibility = View.VISIBLE
+                        tvFpsBadge.text = "${fps.roundToInt()} FPS"
+                    } else {
+                        tvFpsBadge.visibility = View.GONE
+                    }
+                    tvHudStatus.text = NativeBridge.nativeGetStatus()
                 } else {
                     tvFpsBadge.visibility = View.GONE
                 }
-                tvHudStatus.text = NativeBridge.nativeGetStatus()
-            } else {
-                tvFpsBadge.visibility = View.GONE
+                if (settingsOverlay.visibility == View.VISIBLE) {
+                    tvBootDiagnostics.text = NativeBridge.nativeGetDiagnostics()
+                }
+            } catch (_: Throwable) {
             }
-            if (settingsOverlay.visibility == View.VISIBLE) {
-                tvBootDiagnostics.text = NativeBridge.nativeGetDiagnostics()
+            if (!isFinishing && !isDestroyed) {
+                fpsHandler.postDelayed(this, 500L)
             }
-            fpsHandler.postDelayed(this, 500L)
         }
     }
 
@@ -90,10 +96,10 @@ class MainActivity : AppCompatActivity() {
                     uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
-            } catch (_: SecurityException) {
+            } catch (_: Throwable) {
             }
             saveLastIsoUri(uri)
-            attachIsoFromUri(uri)
+            attachIsoFromUri(uri, fromAutoRestore = false)
         }
     }
 
@@ -106,7 +112,7 @@ class MainActivity : AppCompatActivity() {
                     uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
-            } catch (_: SecurityException) {
+            } catch (_: Throwable) {
             }
             settings = settings.copy(saveDataUri = uri.toString())
             appSettings.save(settings)
@@ -163,7 +169,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         loadLastIsoUri()?.let { uri ->
-            attachIsoFromUri(uri)
+            attachIsoFromUri(uri, fromAutoRestore = true)
         }
     }
 
@@ -198,25 +204,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun populateSettingsUi() {
-        when (settings.resolutionScale) {
-            2 -> rgResScale.check(R.id.rb_scale_2x)
-            3 -> rgResScale.check(R.id.rb_scale_3x)
-            else -> rgResScale.check(R.id.rb_scale_1x)
+        isUpdatingSettingsUi = true
+        try {
+            when (settings.resolutionScale) {
+                2 -> rgResScale.check(R.id.rb_scale_2x)
+                3 -> rgResScale.check(R.id.rb_scale_3x)
+                else -> rgResScale.check(R.id.rb_scale_1x)
+            }
+            rgFpsLimit.check(if (settings.frameLimitFps == 30) R.id.rb_fps_30 else R.id.rb_fps_60)
+            swShowFps.isChecked = settings.showFps
+
+            val scaleProgress = ((settings.controlScale - 0.6f) * 100f).roundToInt().coerceIn(0, 90)
+            sbCtrlScale.progress = scaleProgress
+            tvCtrlScaleLabel.text = "Ukuran: ${(settings.controlScale * 100f).roundToInt()}%"
+
+            val opacityProgress = ((settings.controlOpacity - 0.15f) * 100f).roundToInt().coerceIn(0, 85)
+            sbCtrlOpacity.progress = opacityProgress
+            tvCtrlOpacityLabel.text = "Transparansi: ${(settings.controlOpacity * 100f).roundToInt()}%"
+
+            swHaptic.isChecked = settings.hapticFeedback
+            swAudio.isChecked = settings.audioEnabled
+            tvSavePath.text = if (settings.saveDataUri.isNotEmpty()) settings.saveDataUri else getDefaultSaveRoot()
+        } finally {
+            isUpdatingSettingsUi = false
         }
-        rgFpsLimit.check(if (settings.frameLimitFps == 30) R.id.rb_fps_30 else R.id.rb_fps_60)
-        swShowFps.isChecked = settings.showFps
-
-        val scaleProgress = ((settings.controlScale - 0.6f) * 100f).roundToInt().coerceIn(0, 90)
-        sbCtrlScale.progress = scaleProgress
-        tvCtrlScaleLabel.text = "Ukuran: ${(settings.controlScale * 100f).roundToInt()}%"
-
-        val opacityProgress = ((settings.controlOpacity - 0.15f) * 100f).roundToInt().coerceIn(0, 85)
-        sbCtrlOpacity.progress = opacityProgress
-        tvCtrlOpacityLabel.text = "Transparansi: ${(settings.controlOpacity * 100f).roundToInt()}%"
-
-        swHaptic.isChecked = settings.hapticFeedback
-        swAudio.isChecked = settings.audioEnabled
-        tvSavePath.text = if (settings.saveDataUri.isNotEmpty()) settings.saveDataUri else getDefaultSaveRoot()
     }
 
     private fun wireSettingsListeners() {
@@ -225,6 +236,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         rgResScale.setOnCheckedChangeListener { _, checkedId ->
+            if (isUpdatingSettingsUi) return@setOnCheckedChangeListener
             val scale = when (checkedId) {
                 R.id.rb_scale_2x -> 2
                 R.id.rb_scale_3x -> 3
@@ -235,12 +247,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         rgFpsLimit.setOnCheckedChangeListener { _, checkedId ->
+            if (isUpdatingSettingsUi) return@setOnCheckedChangeListener
             val fps = if (checkedId == R.id.rb_fps_30) 30 else 60
             settings = settings.copy(frameLimitFps = fps)
             persistAndApplySettings()
         }
 
         swShowFps.setOnCheckedChangeListener { _, isChecked ->
+            if (isUpdatingSettingsUi) return@setOnCheckedChangeListener
             settings = settings.copy(showFps = isChecked)
             persistAndApplySettings()
         }
@@ -249,7 +263,7 @@ class MainActivity : AppCompatActivity() {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 val scale = 0.6f + (progress / 100f)
                 tvCtrlScaleLabel.text = "Ukuran: ${(scale * 100f).roundToInt()}%"
-                if (fromUser) {
+                if (fromUser && !isUpdatingSettingsUi) {
                     settings = settings.copy(controlScale = scale)
                     persistAndApplySettings()
                 }
@@ -262,7 +276,7 @@ class MainActivity : AppCompatActivity() {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 val opacity = 0.15f + (progress / 100f)
                 tvCtrlOpacityLabel.text = "Transparansi: ${(opacity * 100f).roundToInt()}%"
-                if (fromUser) {
+                if (fromUser && !isUpdatingSettingsUi) {
                     settings = settings.copy(controlOpacity = opacity)
                     persistAndApplySettings()
                 }
@@ -272,11 +286,13 @@ class MainActivity : AppCompatActivity() {
         })
 
         swHaptic.setOnCheckedChangeListener { _, isChecked ->
+            if (isUpdatingSettingsUi) return@setOnCheckedChangeListener
             settings = settings.copy(hapticFeedback = isChecked)
             persistAndApplySettings()
         }
 
         swAudio.setOnCheckedChangeListener { _, isChecked ->
+            if (isUpdatingSettingsUi) return@setOnCheckedChangeListener
             settings = settings.copy(audioEnabled = isChecked)
             persistAndApplySettings()
         }
@@ -327,7 +343,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun openSettingsOverlay() {
         populateSettingsUi()
-        tvBootDiagnostics.text = NativeBridge.nativeGetDiagnostics()
+        tvBootDiagnostics.text = try {
+            NativeBridge.nativeGetDiagnostics()
+        } catch (_: Throwable) {
+            "Diagnostik belum tersedia"
+        }
         settingsOverlay.visibility = View.VISIBLE
         NativeBridge.nativePause()
     }
@@ -370,27 +390,30 @@ class MainActivity : AppCompatActivity() {
 
     private fun getDefaultSaveRoot(): String = "${filesDir.absolutePath}/ms0"
 
-    private fun attachIsoFromUri(uri: Uri) {
-        val displayName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "game.iso"
-        val pfd = try {
-            contentResolver.openFileDescriptor(uri, "r")
-        } catch (e: Exception) {
-            tvIsoStatus.text = "Gagal membuka file ISO: ${e.message}"
-            setLaunchEnabled(false)
-            return
-        }
+    private fun attachIsoFromUri(uri: Uri, fromAutoRestore: Boolean) {
+        try {
+            val displayName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "game.iso"
+            val pfd = contentResolver.openFileDescriptor(uri, "r")
+            if (pfd == null) {
+                if (fromAutoRestore) clearLastIsoUri()
+                tvIsoStatus.text = "File descriptor kosong untuk: $displayName"
+                setLaunchEnabled(false)
+                return
+            }
 
-        if (pfd == null) {
-            tvIsoStatus.text = "File descriptor kosong untuk: $displayName"
+            val detachedFd = pfd.detachFd()
+            val ok = NativeBridge.nativeSetIsoFd(detachedFd, displayName)
+            isoReady = ok
+            if (!ok && fromAutoRestore) {
+                clearLastIsoUri()
+            }
+            tvIsoStatus.text = NativeBridge.nativeGetIsoSummary()
+            setLaunchEnabled(ok)
+        } catch (t: Throwable) {
+            if (fromAutoRestore) clearLastIsoUri()
+            tvIsoStatus.text = "Gagal membuka file ISO: ${t.message ?: t.javaClass.simpleName}"
             setLaunchEnabled(false)
-            return
         }
-
-        val detachedFd = pfd.detachFd()
-        val ok = NativeBridge.nativeSetIsoFd(detachedFd, displayName)
-        isoReady = ok
-        tvIsoStatus.text = NativeBridge.nativeGetIsoSummary()
-        setLaunchEnabled(ok)
     }
 
     private fun setLaunchEnabled(enabled: Boolean) {
@@ -431,7 +454,7 @@ class MainActivity : AppCompatActivity() {
                 ?.use { cursor ->
                     if (cursor.moveToFirst()) cursor.getString(0) else null
                 }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -443,12 +466,19 @@ class MainActivity : AppCompatActivity() {
             .apply()
     }
 
+    private fun clearLastIsoUri() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .remove(KEY_LAST_ISO_URI)
+            .apply()
+    }
+
     private fun loadLastIsoUri(): Uri? {
         val raw = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             .getString(KEY_LAST_ISO_URI, null) ?: return null
         return try {
             Uri.parse(raw)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }

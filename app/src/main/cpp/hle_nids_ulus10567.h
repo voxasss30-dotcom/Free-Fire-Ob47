@@ -1,6 +1,6 @@
 #pragma once
 // Auto-generated from profiles/3rd_birthday/analysis/psp_real_imports.json (ULUS10567).
-// Total real import stubs: 273 | SHA-1 verified names: 267/273
+// Total real import stubs: 273 | SHA-1 verified names: 268/273
 // Unresolved NIDs intentionally retain an empty name (zero guessing).
 
 #include <array>
@@ -273,7 +273,7 @@ inline constexpr std::array<RealPspImportStub, 273> kUlus10567ImportStubs = {{
     {0x08C19C3Cu, 0xF983B186u, "sceSasCore", "__sceSasRevVON"},
     {0x08C19C44u, 0x011F03C1u, "sceRtc", "sceRtcGetAccumulativeTime"},
     {0x08C19C4Cu, 0x3F7AD767u, "sceRtc", "sceRtcGetCurrentTick"},
-    {0x08C19C54u, 0x7ED29E40u, "sceRtc", ""},
+    {0x08C19C54u, 0x7ED29E40u, "sceRtc", "sceRtcSetTick"},
     {0x08C19C5Cu, 0x20628E6Fu, "sceUmdUser", "sceUmdGetErrorStat"},
     {0x08C19C64u, 0x46EBB729u, "sceUmdUser", "sceUmdCheckMedium"},
     {0x08C19C6Cu, 0x4A9E5E29u, "sceUmdUser", "sceUmdWaitDriveStatCB"},

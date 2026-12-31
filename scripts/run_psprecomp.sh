@@ -80,6 +80,37 @@ python3 "${SCRIPT_DIR}/fix_psprecomp_codegen.py" "${PSPRECOMP_DIR}" "${GEN_DIR}"
 echo "=== Running emit_generated_bridge.py ==="
 python3 "${SCRIPT_DIR}/emit_generated_bridge.py" "${PSPRECOMP_DIR}" "${GEN_DIR}" "${ANALYSIS_DIR}"
 
+# Extract generated C++ excerpt for module_start (0x08AF9774..0x08AF9888) for runtime debugging
+echo "=== Extracting module_start generated C++ excerpt ==="
+python3 - "${GEN_DIR}" "${ANALYSIS_DIR}/entry_unit_excerpt.txt" <<'PYEOF'
+import pathlib, re, sys
+gen_dir = pathlib.Path(sys.argv[1])
+out_file = pathlib.Path(sys.argv[2])
+lines_out = []
+for p in sorted(gen_dir.glob("generated_unit_*.cpp")):
+    txt = p.read_text(encoding="utf-8", errors="replace")
+    if "08AF9774" in txt or "08AF985C" in txt:
+        lines_out.append(f"=== {p.name} (0x08AF9774..0x08AF9888) ===")
+        src_lines = txt.splitlines()
+        start_idx = None
+        end_idx = None
+        for i, ln in enumerate(src_lines):
+            if start_idx is None and ("08AF9774" in ln or "L_08AF9774" in ln):
+                start_idx = max(0, i - 15)
+            if start_idx is not None and ("L_08AF9888:" in ln or "0x08AF9888" in ln) and i > start_idx + 10:
+                end_idx = min(len(src_lines), i + 25)
+                break
+        if start_idx is not None:
+            if end_idx is None:
+                end_idx = min(len(src_lines), start_idx + 350)
+            for idx in range(start_idx, end_idx):
+                lines_out.append(f"{idx + 1}: {src_lines[idx]}")
+        break
+report = "\n".join(lines_out) if lines_out else "No generated_unit containing 08AF9774 found."
+out_file.write_text(report + "\n", encoding="utf-8")
+print(report[:6000])
+PYEOF
+
 # Re-scan C++ sources so t3b_generated_bridge.cpp is compiled in t3b_generated_code
 mapfile -t EMITTED_CPP < <(find "${GEN_DIR}" -type f \( -name "*.cpp" -o -name "*.cc" -o -name "*.cxx" \) | sort)
 
