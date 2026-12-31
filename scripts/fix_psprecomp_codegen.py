@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
 """
-fix_psprecomp_codegen.py (v2)
+fix_psprecomp_codegen.py (v3-unchain-missing)
 
-Fixes two verified upstream jessicanataliagta/PSPRecomp codegen issues in generated C++ units:
+Fixes three verified upstream jessicanataliagta/PSPRecomp codegen issues on The 3rd Birthday:
   1. Functions referencing `local_pc` and/or `entry_id` without declaring them locally.
-     Solved via anonymous-namespace `thread_local` fallback using the exact types read from
-     PSPRecomp's own emitted code (zero collision across units, cleanly shadowed by locals).
+     Solved via anonymous-namespace `[[maybe_unused]] thread_local` fallback using types
+     observed from PSPRecomp's own emitted code (defaulting to std::uint32_t).
   2. Cross-unit `rt.invoke_chained_direct<&recomp_unit_XXXX, ...>` calls missing forward
-     declarations for `recomp_unit_XXXX`.
-     Solved by extracting the exact real definition signatures of every `recomp_unit_*`
-     (including enclosing namespace / extern "C" linkage, if any) across all generated files
-     and emitting matching forward declarations in every unit that references them.
+     declarations when `recomp_unit_XXXX` DOES exist in another generated file but isn't
+     declared in an included header.
+  3. Upstream PSPRecomp out-of-range direct-chain calls (verified in CI:
+     `generated_unit_0033.cpp:22484` references `recomp_unit_0042` when psp_recomp only
+     emitted 35 units `generated_unit_0000.cpp`..`generated_unit_0034.cpp`).
+     Solved by replacing ONLY that broken direct-chain fast-path call with PSPRecomp's
+     own unchained fall-through (`false` when followed by `return`/`continue`/`break`/`else`,
+     otherwise `return;` to yield back to Runtime's real dynamic dispatcher using current `ctx.pc`).
 
-Also writes `fix_codegen_summary.txt` into <analysis_dir> and fails fast with exact diagnostics
-if any `invoke_chained_direct<&recomp_unit_XXXX, ...>` target has neither a definition nor an
-existing declaration anywhere in <generated_dir> (saving ~8 minutes of doomed CI compilation).
-
+Writes `fix_codegen_summary.txt` into <analysis_dir> with full context diagnostics.
 Does NOT fabricate any game offsets, addresses, NIDs, or fake functions.
 """
 
@@ -25,7 +26,7 @@ import pathlib
 import re
 import sys
 
-SCRIPT_VERSION = "v2-fdecl"
+SCRIPT_VERSION = "v3-unchain-missing"
 TYPE_PATTERN = r"(?:const\s+)?(?:std::)?(?:u?int(?:8|16|32|64)_t|size_t|unsigned\s+int|unsigned|int)"
 MARKER = "// [psprecomp-android-compat: local_pc/entry_id + forward decls]"
 
@@ -59,7 +60,15 @@ _RE_DECL = re.compile(
     re.MULTILINE,
 )
 
-_RE_CHAINED_REF = re.compile(r"invoke_chained_direct\s*<\s*&\s*(recomp_unit_\d+)\b")
+_RE_CHAINED_CALL_EXPR = re.compile(
+    r"\b(?:[A-Za-z_]\w*\s*(?:\.|->)\s*)?invoke_chained_direct\s*<\s*&\s*(recomp_unit_\d+)\b[^>]*>\s*\([^;()]*\)"
+)
+
+_RE_STANDALONE_CHAINED_IF = re.compile(
+    r"^([ \t]*)if\s*\([^;\n]*invoke_chained_direct\s*<\s*&\s*(recomp_unit_\d+)\b[^;\n]*\)\s*goto\s+[A-Za-z_]\w*\s*;\s*(?://.*)?$"
+)
+
+_RE_INCLUDE = re.compile(r'^[ \t]*#include\s+"([^"]+)"', re.MULTILINE)
 
 _RE_SCOPE_TOKEN = re.compile(
     r"\bextern\s+\"C\"\s*\{|\bnamespace\s+([A-Za-z_][\w:]*)\s*\{|\bnamespace\s*\{|\{|\}"
@@ -67,7 +76,6 @@ _RE_SCOPE_TOKEN = re.compile(
 
 
 def mask_comments_and_strings(text: str, keep_extern_c: bool = False) -> str:
-    """Replace comments and string/char literals with spaces, preserving newlines and offsets."""
     def _repl(match: re.Match[str]) -> str:
         s = match.group(0)
         if keep_extern_c and s == '"C"':
@@ -100,7 +108,6 @@ def find_exact_types(files: list[pathlib.Path]) -> tuple[str, str, dict[str, int
 
 
 def active_scope_at(masked_prefix: str) -> tuple[str, bool]:
-    """Return (namespace_path, in_extern_c) for the given comment/string-masked prefix."""
     stack: list[str] = []
     for tok in _RE_SCOPE_TOKEN.finditer(masked_prefix):
         raw = tok.group(0)
@@ -119,21 +126,20 @@ def active_scope_at(masked_prefix: str) -> tuple[str, bool]:
 
 
 def collect_recomp_unit_declarations(
-    files: list[pathlib.Path],
-) -> tuple[dict[str, tuple[str, bool, str]], set[str], set[str]]:
+    cpp_files: list[pathlib.Path],
+    header_files: list[pathlib.Path],
+) -> tuple[dict[str, tuple[str, bool, str]], set[str], dict[str, set[str]]]:
     """
-    Find every real `recomp_unit_<num>(...) {` definition (and fallback `;` declaration)
-    across all generated files.
     Returns:
       - dict[func_name] -> (enclosing_ns, in_extern_c, forward_decl_stmt)
       - set of static/internal unit names found
-      - set of names seen in existing declarations (`;`)
+      - dict[header_basename] -> set of unit names already declared in that header
     """
     found: dict[str, tuple[str, bool, str]] = {}
     static_names: set[str] = set()
-    existing_decl_names: set[str] = set()
+    header_decls: dict[str, set[str]] = {}
 
-    def _record_match(masked: str, m: re.Match[str], is_def: bool) -> None:
+    def _record_match(masked: str, m: re.Match[str], is_def: bool, hdr_name: str | None) -> None:
         sig = " ".join(m.group(1).split())
         name_m = re.search(r"\b(recomp_unit_\d+)\b", sig)
         if not name_m:
@@ -145,11 +151,9 @@ def collect_recomp_unit_declarations(
         if re.search(r"\bstatic\b", prefix_before_name):
             static_names.add(fname)
             return
-        if not is_def:
-            existing_decl_names.add(fname)
-            if fname in found:
-                return
-        elif fname in found:
+        if not is_def and hdr_name:
+            header_decls.setdefault(hdr_name, set()).add(fname)
+        if fname in found:
             return
 
         ns_name, in_extern_c = active_scope_at(masked[: m.start()])
@@ -159,21 +163,27 @@ def collect_recomp_unit_declarations(
             in_extern_c = True
         found[fname] = (ns_name, in_extern_c, f"{decl_sig};")
 
-    # Pass 1: real definitions first (highest accuracy)
-    for path in files:
+    # Pass 1: real definitions in cpp files (highest accuracy)
+    for path in cpp_files + header_files:
         text = path.read_text(encoding="utf-8", errors="replace")
         masked = mask_comments_and_strings(text, keep_extern_c=True)
         for m in _RE_DEF.finditer(masked):
-            _record_match(masked, m, is_def=True)
+            _record_match(masked, m, is_def=True, hdr_name=None)
 
-    # Pass 2: existing declarations (covers header-only / external declarations)
-    for path in files:
+    # Pass 2: existing declarations in headers & sources
+    for path in header_files:
         text = path.read_text(encoding="utf-8", errors="replace")
         masked = mask_comments_and_strings(text, keep_extern_c=True)
         for m in _RE_DECL.finditer(masked):
-            _record_match(masked, m, is_def=False)
+            _record_match(masked, m, is_def=False, hdr_name=path.name)
 
-    return found, static_names, existing_decl_names
+    for path in cpp_files:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        masked = mask_comments_and_strings(text, keep_extern_c=True)
+        for m in _RE_DECL.finditer(masked):
+            _record_match(masked, m, is_def=False, hdr_name=None)
+
+    return found, static_names, header_decls
 
 
 def find_include_insertion_index(lines: list[str]) -> int:
@@ -257,30 +267,118 @@ def dump_upstream_emitter_refs(psprecomp_dir: pathlib.Path, out_path: pathlib.Pa
     out_path.write_text("\n".join(lines[:250]) + "\n", encoding="utf-8")
 
 
+def rewrite_missing_chained_calls(
+    path: pathlib.Path,
+    lines: list[str],
+    missing_targets: set[str],
+    void_unit_file: bool,
+) -> tuple[list[str], int, list[str]]:
+    """
+    Replaces ONLY invoke_chained_direct<&recomp_unit_XXXX, ...>(...) sites whose target unit
+    does not exist anywhere in generated output, falling back cleanly to PSPRecomp's unchained
+    runtime dispatch path without fabricating any function or offset.
+    """
+    if not missing_targets:
+        return lines, 0, []
+
+    replaced = 0
+    diag: list[str] = []
+    out = list(lines)
+
+    for i, raw in enumerate(lines):
+        m_expr = _RE_CHAINED_CALL_EXPR.search(raw)
+        if not m_expr or m_expr.group(1) not in missing_targets:
+            continue
+        target_name = m_expr.group(1)
+
+        # Capture surrounding context for diagnostics before modifying
+        ctx_start = max(0, i - 2)
+        ctx_end = min(len(lines), i + 3)
+        if len(diag) < 25:
+            diag.append(f"  [context] {path.name}:{i + 1} missing target {target_name}:")
+            for k in range(ctx_start, ctx_end):
+                mark = ">>" if k == i else "  "
+                diag.append(f"    {mark} {k + 1}: {lines[k].rstrip()[:160]}")
+
+        # Inspect next non-empty, non-comment line
+        next_stmt = ""
+        for j in range(i + 1, min(len(lines), i + 8)):
+            s = lines[j].strip()
+            if not s or s.startswith("//"):
+                continue
+            next_stmt = s
+            break
+
+        ends_with_yield = next_stmt.startswith(("return", "continue", "break", "else", "}"))
+        m_if = _RE_STANDALONE_CHAINED_IF.match(raw.rstrip("\r\n"))
+
+        newline = "\r\n" if raw.endswith("\r\n") else ("\n" if raw.endswith("\n") else "")
+        if m_if and void_unit_file and not ends_with_yield:
+            indent = m_if.group(1)
+            out[i] = (
+                f"{indent}return; // [psprecomp-android-compat: unchained missing {target_name} -> runtime dispatch]"
+                f"{newline}"
+            )
+            diag.append(f"    -> rewritten to: return; (next='{next_stmt[:60]}')")
+        else:
+            out[i] = _RE_CHAINED_CALL_EXPR.sub(
+                lambda m: "false" if m.group(1) in missing_targets else m.group(0),
+                raw,
+            )
+            diag.append(f"    -> rewritten expr to: false (next='{next_stmt[:60]}')")
+        replaced += 1
+
+    return out, replaced, diag
+
+
 def patch_file(
     path: pathlib.Path,
     local_type: str,
     entry_type: str,
     all_decls: dict[str, tuple[str, bool, str]],
-) -> tuple[bool, int, set[str], set[str]]:
+    header_decls: dict[str, set[str]],
+    static_names: set[str],
+) -> tuple[bool, int, int, list[str], set[str]]:
     text = path.read_text(encoding="utf-8", errors="replace")
     if MARKER in text:
-        return False, 0, set(), set()
+        return False, 0, 0, [], set()
+
+    # Check if this file defines void recomp_unit_*(...) so `return;` is guaranteed type-safe
+    void_unit_file = bool(
+        re.search(r"^[ \t]*void\s+recomp_unit_\d+\s*\(", mask_comments_and_strings(text), re.MULTILINE)
+    )
 
     masked = mask_comments_and_strings(text)
-    uses_local = bool(re.search(r"\blocal_pc\b", masked))
-    uses_entry = bool(re.search(r"\bentry_id\b", masked))
     referenced_units = set(re.findall(r"\b(recomp_unit_\d+)\b", masked))
-    chained_refs = set(_RE_CHAINED_REF.findall(masked))
-
-    missing_units = {u for u in referenced_units if u not in all_decls}
-    missing_chained = {u for u in chained_refs if u not in all_decls}
-    needed_decls = [all_decls[u] for u in sorted(referenced_units) if u in all_decls]
-
-    if not uses_local and not uses_entry and not needed_decls:
-        return False, 0, missing_units, missing_chained
+    missing_targets = {u for u in referenced_units if u not in all_decls and u not in static_names}
 
     lines = text.splitlines(keepends=True)
+    lines, replaced_chained, chained_diag = rewrite_missing_chained_calls(
+        path, lines, missing_targets, void_unit_file
+    )
+
+    updated_text = "".join(lines)
+    updated_masked = mask_comments_and_strings(updated_text)
+    uses_local = bool(re.search(r"\blocal_pc\b", updated_masked))
+    uses_entry = bool(re.search(r"\bentry_id\b", updated_masked))
+
+    # Determine which real units are already declared via locally #included headers
+    included_hdr_names = {pathlib.Path(inc).name for inc in _RE_INCLUDE.findall(updated_text)}
+    already_declared: set[str] = set()
+    for hname in included_hdr_names:
+        already_declared.update(header_decls.get(hname, set()))
+
+    still_referenced = set(re.findall(r"\b(recomp_unit_\d+)\b", updated_masked))
+    needed_decls = [
+        all_decls[u]
+        for u in sorted(still_referenced)
+        if u in all_decls and u not in already_declared
+    ]
+    remaining_missing = {u for u in still_referenced if u not in all_decls and u not in static_names}
+
+    if not uses_local and not uses_entry and not needed_decls and replaced_chained == 0:
+        return False, 0, 0, chained_diag, remaining_missing
+
     inc_idx = find_include_insertion_index(lines)
 
     top_snippet: list[str] = [
@@ -297,7 +395,7 @@ def patch_file(
             top_snippet.append(f"[[maybe_unused]] thread_local {entry_type} entry_id{{}};\n")
         top_snippet.append("}  // namespace\n")
 
-    def_info = find_first_recomp_def_info(text) if needed_decls else None
+    def_info = find_first_recomp_def_info(updated_text) if needed_decls else None
     same_scope_decls: list[tuple[str, bool, str]] = []
     other_scope_decls: list[tuple[str, bool, str]] = []
 
@@ -334,25 +432,7 @@ def patch_file(
         new_lines = lines[:inc_idx] + top_snippet + lines[inc_idx:]
 
     path.write_text("".join(new_lines), encoding="utf-8")
-    return True, len(needed_decls), missing_units, missing_chained
-
-
-def collect_missing_diagnostics(files: list[pathlib.Path], missing_names: list[str]) -> list[str]:
-    out: list[str] = []
-    target_set = set(missing_names[:10])
-    re_any = re.compile(r"\b(" + "|".join(re.escape(n) for n in sorted(target_set)) + r")\b")
-    for p in files:
-        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-        hits = 0
-        for idx, ln in enumerate(lines, 1):
-            if re_any.search(ln):
-                out.append(f"  {p.name}:{idx}: {ln.strip()[:160]}")
-                hits += 1
-                if hits >= 5:
-                    break
-        if len(out) >= 30:
-            break
-    return out
+    return True, len(needed_decls), replaced_chained, chained_diag, remaining_missing
 
 
 def main() -> int:
@@ -377,55 +457,45 @@ def main() -> int:
         print(f"ERROR: No C++ files found in {gen_dir}", file=sys.stderr)
         return 1
 
-    all_files = cpp_files + header_files
     local_type, entry_type, local_counts, entry_counts = find_exact_types(cpp_files)
-    all_decls, static_names, existing_decl_names = collect_recomp_unit_declarations(all_files)
+    all_decls, static_names, header_decls = collect_recomp_unit_declarations(cpp_files, header_files)
 
     touched = 0
     total_fdecl = 0
-    all_missing: set[str] = set()
-    all_missing_chained: set[str] = set()
+    total_rewritten = 0
+    all_diag: list[str] = []
+    all_remaining_missing: set[str] = set()
+
     for p in cpp_files:
-        did, n_fd, missing, missing_chained = patch_file(p, local_type, entry_type, all_decls)
+        did, n_fd, n_rw, diag, rem = patch_file(
+            p, local_type, entry_type, all_decls, header_decls, static_names
+        )
         if did:
             touched += 1
             total_fdecl += n_fd
-        all_missing.update(missing)
-        all_missing_chained.update(missing_chained)
+            total_rewritten += n_rw
+        all_diag.extend(diag)
+        all_remaining_missing.update(rem)
 
-    missing_non_static = sorted(all_missing - static_names)
-    missing_chained_fatal = sorted(all_missing_chained - static_names)
-
+    hdr_total = sum(len(v) for v in header_decls.values())
     summary_lines = [
         f"=== fix_psprecomp_codegen.py ({SCRIPT_VERSION}) ===",
         f"Generated C++ sources: {len(cpp_files)}, headers: {len(header_files)}",
         f"Last 5 source files: {[p.name for p in cpp_files[-5:]]}",
         f"Observed local_pc types: {local_counts}",
         f"Observed entry_id types: {entry_counts}",
-        f"Collected recomp_unit_* decls: {len(all_decls)} (static skipped: {len(static_names)}, header/existing decls: {len(existing_decl_names)})",
+        f"Collected recomp_unit_* decls: {len(all_decls)} (static skipped: {len(static_names)}, header decls: {hdr_total})",
+        f"Patched {touched}/{len(cpp_files)} file(s) (local_pc='{local_type}', entry_id='{entry_type}', forward_decls_added={total_fdecl}, missing_chained_rewritten={total_rewritten}).",
     ]
-    for fname in sorted(all_decls)[:5]:
-        ns_name, in_c, decl = all_decls[fname]
-        summary_lines.append(f"  sample decl (ns='{ns_name}', extern_c={in_c}): {decl}")
-    summary_lines.append(
-        f"Patched {touched}/{len(cpp_files)} file(s) (local_pc='{local_type}', entry_id='{entry_type}', forward_decls_added={total_fdecl})."
-    )
-    if missing_non_static:
-        summary_lines.append(f"MISSING non-static recomp_unit_* refs: {missing_non_static[:20]}")
-        summary_lines.extend(collect_missing_diagnostics(all_files, missing_non_static))
+    if all_diag:
+        summary_lines.append("=== Rewritten missing invoke_chained_direct sites ===")
+        summary_lines.extend(all_diag)
+    if all_remaining_missing:
+        summary_lines.append(f"WARNING: Remaining unresolved refs: {sorted(all_remaining_missing)[:20]}")
 
     summary_text = "\n".join(summary_lines) + "\n"
     (analysis_dir / "fix_codegen_summary.txt").write_text(summary_text, encoding="utf-8")
     print(summary_text, end="")
-
-    if missing_chained_fatal:
-        print(
-            f"ERROR: Missing definition/declaration for invoke_chained_direct target(s): {missing_chained_fatal[:20]}",
-            file=sys.stderr,
-        )
-        print("Aborting before Gradle build to save CI time. Inspect fix_codegen_summary.txt lines above.", file=sys.stderr)
-        return 1
-
     return 0
 
 
