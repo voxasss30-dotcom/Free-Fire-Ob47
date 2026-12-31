@@ -154,12 +154,48 @@ jobs:
             echo "Downloading game asset from source URL -> ${OUT_FILE}"
             curl -fL --retry 3 --retry-delay 5 -o "${OUT_FILE}" "${SOURCE_URL}"
           else
-            echo "Downloading '${ASSET_NAME}' from PRIVATE GitHub Release '${RELEASE_TAG}' in ${{ github.repository }} via gh CLI..."
-            gh release download "${RELEASE_TAG}" \
+            echo "Attempting gh release download '${ASSET_NAME}' from '${RELEASE_TAG}' in ${{ github.repository }}..."
+            if ! gh release download "${RELEASE_TAG}" \
               --repo "${{ github.repository }}" \
               --pattern "${ASSET_NAME}" \
               --dir "${GAME_DIR}" \
-              --clobber
+              --clobber; then
+              echo "::warning::gh release download failed for tag '${RELEASE_TAG}'. Inspecting all releases (including Drafts) via GitHub API..."
+              RELEASES_JSON="${GITHUB_WORKSPACE}/work/releases.json"
+              gh api --paginate "repos/${{ github.repository }}/releases" > "${RELEASES_JSON}" || true
+
+              echo "=== Releases found in ${{ github.repository }} ==="
+              jq -r '.[] | "- tag=\(.tag_name) | name=\(.name) | draft=\(.draft) | prerelease=\(.prerelease) | assets=\([.assets[].name] | join(","))"' "${RELEASES_JSON}" || cat "${RELEASES_JSON}"
+
+              # Locate matching asset across published & draft releases (by tag or asset name, case-insensitive)
+              ASSET_ID="$(jq -r --arg tag "${RELEASE_TAG}" --arg asset "${ASSET_NAME}" '
+                [ .[] | .assets[] as $a
+                  | select(
+                      ($a.name | ascii_downcase) == ($asset | ascii_downcase)
+                      or ((.tag_name // "" | ascii_downcase) == ($tag | ascii_downcase) and ($a.name | ascii_downcase | endswith(".zip") or endswith(".iso")))
+                    )
+                  | {id: $a.id, name: $a.name, tag: .tag_name, draft: .draft}
+                ] | .[0].id // empty
+              ' "${RELEASES_JSON}")"
+
+              FOUND_NAME="$(jq -r --arg id "${ASSET_ID}" '
+                [ .[].assets[] | select((.id | tostring) == $id) | .name ] | .[0] // empty
+              ' "${RELEASES_JSON}")"
+
+              if [[ -z "${ASSET_ID}" ]]; then
+                echo "::error::Asset '${ASSET_NAME}' (or tag '${RELEASE_TAG}') was not found in any Release (published or draft) of ${{ github.repository }}."
+                echo "::error::Pastikan Release sudah di-Publish (bukan Draft kosong), tag sesuai, dan nama file asset tepat."
+                exit 1
+              fi
+
+              echo "Downloading asset '${FOUND_NAME}' (id=${ASSET_ID}) via authenticated GitHub API..."
+              curl -fL --retry 3 --retry-delay 5 \
+                -H "Authorization: Bearer ${GH_TOKEN}" \
+                -H "Accept: application/octet-stream" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                -o "${GAME_DIR}/${FOUND_NAME}" \
+                "https://api.github.com/repos/${{ github.repository }}/releases/assets/${ASSET_ID}"
+            fi
           fi
 
           if [[ -z "$(ls -A "${GAME_DIR}")" ]]; then
@@ -167,7 +203,11 @@ jobs:
             exit 1
           fi
 
+          # Support case-insensitive filename if fallback fetched exact asset name
           ASSET_PATH="${GAME_DIR}/${ASSET_NAME}"
+          if [[ ! -f "${ASSET_PATH}" ]]; then
+            ASSET_PATH="$(find "${GAME_DIR}" -maxdepth 1 -type f | head -n 1)"
+          fi
           if [[ -f "${ASSET_PATH}" && -n "${EXPECTED_SHA256}" ]]; then
             ACTUAL_SHA256="$(sha256sum "${ASSET_PATH}" | awk '{print tolower($1)}')"
             WANT_SHA256="$(echo "${EXPECTED_SHA256}" | tr '[:upper:]' '[:lower:]')"
