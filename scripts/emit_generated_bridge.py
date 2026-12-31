@@ -11,8 +11,9 @@ import re
 import sys
 
 
+# Match actual function DEFINITIONS (ending with '{'), never forward declarations (ending with ';')
 FUNC_DEF_RE = re.compile(
-    r"\bvoid\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*(?:psprecomp::)?Runtime\s*&\s*[A-Za-z0-9_]*\s*\)",
+    r"\bvoid\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*(?:psprecomp::)?Runtime\s*&\s*[A-Za-z0-9_]*\s*\)\s*\{",
     re.MULTILINE,
 )
 NAMESPACE_RE = re.compile(r"\bnamespace\s+([A-Za-z_][A-Za-z0-9_:]*)\s*\{")
@@ -21,7 +22,6 @@ NAMESPACE_RE = re.compile(r"\bnamespace\s+([A-Za-z_][A-Za-z0-9_:]*)\s*\{")
 def find_enclosing_namespace(text: str, pos: int) -> str:
     """Return active C++ namespace chain at character index `pos` using brace tracking."""
     ns_stack: list[str] = []
-    pending_ns: str | None = None
     brace_depth = 0
     ns_depths: list[int] = []
     i = 0
@@ -64,7 +64,6 @@ def find_enclosing_namespace(text: str, pos: int) -> str:
                 ns_stack.pop()
             brace_depth = max(0, brace_depth - 1)
         i += 1
-    _ = pending_ns
     return "::".join(ns_stack)
 
 
@@ -91,11 +90,9 @@ def find_registry_functions(gen_dir: pathlib.Path) -> tuple[list[tuple[str, str,
         text = path.read_text(encoding="utf-8", errors="replace")
         for m in FUNC_DEF_RE.finditer(text):
             name = m.group(1)
-            # Skip individual unit entry functions if any happen to take (Runtime&)
-            if name.startswith("recomp_unit_"):
+            if name.startswith("recomp_unit_") or name.startswith("register_generated_unit_"):
                 continue
             ns = find_enclosing_namespace(text, m.start())
-            # Prefer declarations or definitions matching register*
             if (ns, name) not in seen:
                 seen.add((ns, name))
                 found.append((ns, name, path.name))
@@ -113,12 +110,8 @@ def main() -> int:
     analysis_dir.mkdir(parents=True, exist_ok=True)
 
     found, headers = find_registry_functions(gen_dir)
-    # Prioritize functions containing "register"
     reg_funcs = [f for f in found if "register" in f[1].lower()]
-    if reg_funcs:
-        selected = reg_funcs
-    else:
-        selected = found
+    selected = reg_funcs if reg_funcs else found
 
     report_lines = [
         "=== emit_generated_bridge.py ===",
@@ -130,10 +123,10 @@ def main() -> int:
     reg_cpp = gen_dir / "generated_registry.cpp"
     if reg_cpp.is_file():
         lines = reg_cpp.read_text(encoding="utf-8", errors="replace").splitlines()
-        report_lines.append(f"\n--- First 60 lines of {reg_cpp.name} ({len(lines)} total) ---")
-        report_lines.extend(lines[:60])
-        report_lines.append(f"\n--- Last 30 lines of {reg_cpp.name} ---")
-        report_lines.extend(lines[-30:])
+        report_lines.append(f"\n--- First 25 lines of {reg_cpp.name} ({len(lines)} total) ---")
+        report_lines.extend(lines[:25])
+        report_lines.append(f"\n--- Last 15 lines of {reg_cpp.name} ---")
+        report_lines.extend(lines[-15:])
 
     # Check whether real sceDisplay stubs appear inside any generated_unit_*.cpp
     stub_hits: list[str] = []

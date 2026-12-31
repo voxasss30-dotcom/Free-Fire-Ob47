@@ -397,18 +397,18 @@ jobs:
             -PgenOptLevel="${GEN_OPT}" \
             -PuseCcache=true \
             "${TASK}" 2>&1 | tee "${GRADLE_LOG}"; then
-            echo "=== EXACT COMPILER / NINJA ERRORS (FIRST 80 UNIQUE) ==="
-            grep -nE "FAILED:|fatal error:|error:|undefined symbol|ld\.lld:" "${GRADLE_LOG}" | head -n 80 || true
             if [[ -f "profiles/${PROFILE_NAME}/analysis/fix_codegen_summary.txt" ]]; then
               cat "profiles/${PROFILE_NAME}/analysis/fix_codegen_summary.txt"
-            else
-              echo "WARNING: fix_codegen_summary.txt missing (older fix_psprecomp_codegen.py ran?)"
             fi
             if [[ -f "profiles/${PROFILE_NAME}/analysis/generated_bridge_info.txt" ]]; then
-              cat "profiles/${PROFILE_NAME}/analysis/generated_bridge_info.txt"
+              head -n 20 "profiles/${PROFILE_NAME}/analysis/generated_bridge_info.txt"
             fi
             free -h
             ccache -s || true
+            echo "=== EXACT COMPILER / NINJA / GRADLE ERRORS (LAST 40 MATCHES) ==="
+            grep -nE "FAILED:|fatal error:|error:|undefined symbol|ld\.lld:|e: file://|> Task .* FAILED" "${GRADLE_LOG}" | tail -n 40 || true
+            echo "=== LAST 35 LINES OF GRADLE LOG ==="
+            tail -n 35 "${GRADLE_LOG}" || true
             exit 1
           fi
           ccache -s || true

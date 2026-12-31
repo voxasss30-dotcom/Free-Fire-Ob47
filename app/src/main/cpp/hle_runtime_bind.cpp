@@ -13,9 +13,11 @@
 #include <cstring>
 #include <ctime>
 #include <deque>
+#include <exception>
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -960,14 +962,21 @@ void StubTrampoline(psprecomp::Runtime& rt, psprecomp::AllegrexContext& ctx) {
 }
 
 template <std::size_t... Is>
-void RegisterAllStubsImpl(psprecomp::Runtime& rt, std::index_sequence<Is...>) {
-    (rt.register_function(
-         kUlus10567ImportStubs[Is].stub_address,
-         &StubTrampoline<Is>,
-         (kUlus10567ImportStubs[Is].name && kUlus10567ImportStubs[Is].name[0])
-             ? std::string(kUlus10567ImportStubs[Is].library) + "::" + kUlus10567ImportStubs[Is].name
-             : std::string(kUlus10567ImportStubs[Is].library) + "::stub"),
-     ...);
+constexpr std::array<psprecomp::Runtime::RecompiledFunction, sizeof...(Is)>
+MakeStubTrampolineTable(std::index_sequence<Is...>) noexcept {
+    return {{&StubTrampoline<Is>...}};
+}
+
+void RegisterAllStubs(psprecomp::Runtime& rt) {
+    static constexpr auto kTrampolines =
+        MakeStubTrampolineTable(std::make_index_sequence<kUlus10567ImportStubs.size()>{});
+    for (std::size_t i = 0; i < kUlus10567ImportStubs.size(); ++i) {
+        const auto& stub = kUlus10567ImportStubs[i];
+        std::string label = (stub.name && stub.name[0])
+                                ? std::string(stub.library) + "::" + stub.name
+                                : std::string(stub.library) + "::stub";
+        rt.register_function(stub.stub_address, kTrampolines[i], std::move(label));
+    }
 }
 
 #endif  // PSPRECOMP_HAS_GAME_CODE && HAVE_PSPRECOMP_HEADERS
@@ -999,7 +1008,7 @@ void RuntimeHost::RunGame(BootContext& ctx) {
         const uint32_t entry = elf.runtime_entry(kUlus10567LoadBase);
 
         RegisterGeneratedCode(rt);
-        RegisterAllStubsImpl(rt, std::make_index_sequence<kUlus10567ImportStubs.size()>{});
+        RegisterAllStubs(rt);
 
         ActiveRuntimeState active;
         active.boot = &ctx;
