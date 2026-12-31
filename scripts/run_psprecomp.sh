@@ -73,9 +73,15 @@ fi
 echo "Emitted ${#EMITTED_CPP[@]} C++ translation unit(s) into ${GEN_DIR}"
 
 # Fix upstream PSPRecomp codegen quirk (undeclared local_pc / entry_id in generated functions)
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 echo "=== Running fix_psprecomp_codegen.py ==="
 python3 "${SCRIPT_DIR}/fix_psprecomp_codegen.py" "${PSPRECOMP_DIR}" "${GEN_DIR}" "${ANALYSIS_DIR}"
+
+# Inspect generated_registry.cpp and emit exact t3b_generated_bridge.h/.cpp wrapper
+echo "=== Running emit_generated_bridge.py ==="
+python3 "${SCRIPT_DIR}/emit_generated_bridge.py" "${PSPRECOMP_DIR}" "${GEN_DIR}" "${ANALYSIS_DIR}"
+
+# Re-scan C++ sources so t3b_generated_bridge.cpp is compiled in t3b_generated_code
+mapfile -t EMITTED_CPP < <(find "${GEN_DIR}" -type f \( -name "*.cpp" -o -name "*.cc" -o -name "*.cxx" \) | sort)
 
 # Inspect first generated file header/includes for CI logs
 echo "=== Sample includes from ${EMITTED_CPP[0]} ==="

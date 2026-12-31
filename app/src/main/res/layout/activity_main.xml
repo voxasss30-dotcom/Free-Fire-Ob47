@@ -532,6 +532,29 @@
                         android:textAllCaps="false"
                         android:textSize="13sp" />
 
+                    <!-- Section 4: Diagnostik Boot (no adb needed) -->
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="18dp"
+                        android:text="4. DIAGNOSTIK BOOT (RUNTIME)"
+                        android:textColor="@color/accent"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tv_boot_diagnostics"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:background="@color/bg_primary"
+                        android:padding="10dp"
+                        android:text="Menunggu boot..."
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp"
+                        android:fontFamily="monospace"
+                        android:textIsSelectable="true" />
+
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>

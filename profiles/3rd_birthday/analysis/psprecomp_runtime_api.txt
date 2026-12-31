@@ -1,0 +1,1023 @@
+=== PSPRecomp runtime / generated headers API excerpt ===
+
+--- include/psprecomp/allegrex_context.hpp ---
+#pragma once
+
+#include <array>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <cmath>
+#include <limits>
+
+namespace psprecomp {
+
+#if defined(_MSC_VER)
+#define PSPRECOMP_CONTEXT_FORCEINLINE __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+#define PSPRECOMP_CONTEXT_FORCEINLINE inline __attribute__((always_inline))
+#else
+#define PSPRECOMP_CONTEXT_FORCEINLINE inline
+#endif
+
+struct alignas(16) AllegrexContext {
+    std::array<std::uint32_t, 32> gpr{};
+    std::uint32_t hi{};
+    std::uint32_t lo{};
+    std::uint32_t pc{};
+    std::array<float, 32> fpr{};
+    std::uint32_t fcr31{};
+
+    // VFPU is represented as 128 scalar lanes for now. The physical PSP
+    // register views overlap; the final lowering layer will provide S/V/M views.
+    std::array<float, 128> vfpu{};
+    std::array<std::uint32_t, 16> vfpu_ctrl{};
+
+
+    [[nodiscard]] PSPRECOMP_CONTEXT_FORCEINLINE std::uint32_t fpr_bits(std::uint32_t index) const noexcept {
+        return index < fpr.size() ? std::bit_cast<std::uint32_t>(fpr[index]) : 0u;
+    }
+
+    PSPRECOMP_CONTEXT_FORCEINLINE void set_fpr_bits(std::uint32_t index, std::uint32_t value) noexcept {
+        if (index < fpr.size()) {
+            fpr[index] = std::bit_cast<float>(value);
+        }
+    }
+
+    [[nodiscard]] PSPRECOMP_CONTEXT_FORCEINLINE bool fpu_condition() const noexcept {
+        return (fcr31 & (1u << 23u)) != 0u;
+    }
+
+    PSPRECOMP_CONTEXT_FORCEINLINE void set_fpu_condition(bool value) noexcept {
+        if (value) fcr31 |= (1u << 23u);
+        else fcr31 &= ~(1u << 23u);
+    }
+
+    static std::int32_t clamp_fpu_word(double value) noexcept {
+        constexpr double min_value = static_cast<double>(std::numeric_limits<std::int32_t>::min());
+        constexpr double max_value = static_cast<double>(std::numeric_limits<std::int32_t>::max());
+        if (value <= min_value) return std::numeric_limits<std::int32_t>::min();
+        if (value >= max_value) return std::numeric_limits<std::int32_t>::max();
+        return static_cast<std::int32_t>(value);
+    }
+
+    static double round_ties_to_even(double value) noexcept {
+        const double lower = std::floor(value);
+        const double fraction = value - lower;
+        if (fraction < 0.5) return lower;
+        if (fraction > 0.5) return lower + 1.0;
+        const auto integral = static_cast<std::int64_t>(lower);
+        return (integral & 1LL) == 0LL ? lower : lower + 1.0;
+    }
+
+    [[nodiscard]] std::uint32_t fpu_float_to_word(float value, std::uint32_t mode) const noexcept {
+        if (!std::isfinite(value)) {
+            const std::int32_t result = std::isinf(value) && std::signbit(value)
+                ? std::numeric_limits<std::int32_t>::min()
+                : std::numeric_limits<std::int32_t>::max();
+            return static_cast<std::uint32_t>(result);
+        }
+
+        double converted{};
+        switch (mode) {
+        case 0u: converted = std::floor(static_cast<double>(value) + 0.5); break; // ROUND.W.S
+        case 1u: converted = std::trunc(static_cast<double>(value)); break;       // TRUNC.W.S
+        case 2u: converted = std::ceil(static_cast<double>(value)); break;        // CEIL.W.S
+        case 3u: converted = std::floor(static_cast<double>(value)); break;       // FLOOR.W.S
+        default:
+            switch (fcr31 & 3u) {
+            case 0u: converted = round_ties_to_even(static_cast<double>(value)); break;
+            case 1u: converted = std::trunc(static_cast<double>(value)); break;
+            case 2u: converted = std::ceil(static_cast<double>(value)); break;
+            default: converted = std::floor(static_cast<double>(value)); break;
+            }
+            break;
+        }
+        return static_cast<std::uint32_t>(clamp_fpu_word(converted));
+    }
+
+
+    // Generated ROUND/TRUNC/CEIL/FLOOR instructions carry a literal conversion
+    // mode. Make it a template parameter so the hot AOT path has no mode switch;
+    // TRUNC (a common generated-code case) also avoids a redundant std::trunc.
+    template <std::uint32_t Mode>
+    [[nodiscard]] PSPRECOMP_CONTEXT_FORCEINLINE std::uint32_t fpu_float_to_word_ct(float value) const noexcept {
+        static_assert(Mode <= 3u);
+        if (!std::isfinite(value)) {
+            const std::int32_t result = std::isinf(value) && std::signbit(value)
+                ? std::numeric_limits<std::int32_t>::min()
+                : std::numeric_limits<std::int32_t>::max();
+            return static_cast<std::uint32_t>(result);
+        }
+        const double input = static_cast<double>(value);
+        if constexpr (Mode == 1u) {
+            constexpr double min_value = static_cast<double>(std::numeric_limits<std::int32_t>::min());
+            constexpr double max_value = static_cast<double>(std::numeric_limits<std::int32_t>::max());
+            if (input <= min_value) return static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::min());
+            if (input >= max_value) return static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max());
+            return static_cast<std::uint32_t>(static_cast<std::int32_t>(input));
+        } else if constexpr (Mode == 0u) {
+            return static_cast<std::uint32_t>(clamp_fpu_word(std::floor(input + 0.5)));
+        } else if constexpr (Mode == 2u) {
+            return static_cast<std::uint32_t>(clamp_fpu_word(std::ceil(input)));
+        } else {
+            return static_cast<std::uint32_t>(clamp_fpu_word(std::floor(input)));
+        }
+    }
+
+    static constexpr std::size_t vfpu_scalar_index(std::uint32_t scalar_register) noexcept {
+        // PSP scalar register encoding is 0YYMMMXX.  The storage below uses
+        // contiguous 4x4 matrices: matrix * 16 + Y * 4 + X.
+        const std::uint32_t matrix = (scalar_register >> 2u) & 7u;
+        const std::uint32_t x = (scalar_register >> 5u) & 3u;
+        const std::uint32_t y = scalar_register & 3u;
+        return static_cast<std::size_t>(matrix * 16u + y * 4u + x);
+    }
+
+    PSPRECOMP_CONTEXT_FORCEINLINE void set_vfpu_scalar_bits(std::uint32_t scalar_register, std::uint32_t value) noexcept {
+        if (scalar_register < 128u) {
+            vfpu[vfpu_scalar_index(scalar_register)] = std::bit_cast<float>(value);
+        } else if (scalar_register < 144u) {
+            vfpu_ctrl[scalar_register - 128u] = value;
+        }
+    }
+
+    [[nodiscard]] PSPRECOMP_CONTEXT_FORCEINLINE std::uint32_t vfpu_scalar_bits(std::uint32_t scalar_register) const noexcept {
+        if (scalar_register < 128u) {
+            return std::bit_cast<std::uint32_t>(vfpu[vfpu_scalar_index(scalar_register)]);
+        }
+        if (scalar_register < 144u) {
+            return vfpu_ctrl[scalar_register - 128u];
+        }
+        return 0u;
+    }
+
+    // Generated MTV/MFV/LVS/SVS always carry a literal encoded scalar register.
+    // Make that fact visible to the host compiler so both the register-class
+    // branch and the PSP VFPU lane shuffle disappear from the AOT hot path.
+    template <std::uint32_t ScalarRegister>
+    PSPRECOMP_CONTEXT_FORCEINLINE void set_vfpu_scalar_bits_ct(std::uint32_t value) noexcept {
+        static_assert(ScalarRegister < 144u);
+        if constexpr (ScalarRegister < 128u) {
+            constexpr std::size_t index = vfpu_scalar_index(ScalarRegister);
+            vfpu[index] = std::bit_cast<float>(value);
+        } else {
+            vfpu_ctrl[ScalarRegister - 128u] = value;
+        }
+    }
+
+    template <std::uint32_t ScalarRegister>
+    [[nodiscard]] PSPRECOMP_CONTEXT_FORCEINLINE std::uint32_t vfpu_scalar_bits_ct() const noexcept {
+        static_assert(ScalarRegister < 144u);
+        if constexpr (ScalarRegister < 128u) {
+            constexpr std::size_t index = vfpu_scalar_index(ScalarRegister);
+            return std::bit_cast<std::uint32_t>(vfpu[index]);
+        } else {
+            return vfpu_ctrl[ScalarRegister - 128u];
+        }
+    }
+
+    // AOT compile-time VFPU lane access. Generated code always
+    // knows the encoded vector register and vector length.  The old generic
+    // helpers recomputed row/column/transpose and ran tiny loops at runtime;
+    // on giant generated units MSVC/Clang often kept the prefix helpers as
+    // real calls.  These templates turn the lane mapping into constants and
+    // fully unroll 1..4 lanes at the call site.
+    template <std::uint32_t VectorRegister, std::uint32_t Length>
+    PSPRECOMP_CONTEXT_FORCEINLINE void read_vfpu_vector_ct(float *destination) const noexcept {
+        static_assert(Length >= 1u && Length <= 4u);
+        if constexpr (Length == 1u) {
+            constexpr std::size_t index = vfpu_scalar_index(VectorRegister & 0x7Fu);
+            destination[0] = vfpu[index];
+        } else {
+            constexpr std::uint32_t row = Length == 3u ? ((VectorRegister >> 6u) & 1u)
+                                                        : ((VectorRegister >> 5u) & 2u);
+            constexpr bool transpose = ((VectorRegister >> 5u) & 1u) != 0u;
+            constexpr std::uint32_t matrix_base = ((VectorRegister << 2u) & 0x70u);
+            constexpr std::uint32_t column = VectorRegister & 3u;
+            if constexpr (transpose) {
+                constexpr std::uint32_t base = matrix_base + column;
+                destination[0] = vfpu[base + ((row + 0u) & 3u) * 4u];
+                if constexpr (Length >= 2u) destination[1] = vfpu[base + ((row + 1u) & 3u) * 4u];
+                if constexpr (Length >= 3u) destination[2] = vfpu[base + ((row + 2u) & 3u) * 4u];
+                if constexpr (Length >= 4u) destination[3] = vfpu[base + ((row + 3u) & 3u) * 4u];
+            } else {
+                constexpr std::uint32_t base = matrix_base + column * 4u;
+                destination[0] = vfpu[base + ((row + 0u) & 3u)];
+                if constexpr (Length >= 2u) destination[1] = vfpu[base + ((row + 1u) & 3u)];
+                if constexpr (Length >= 3u) destination[2] = vfpu[base + ((row + 2u) & 3u)];
+                if constexpr (Length >= 4u) destination[3] = vfpu[base + ((row + 3u) & 3u)];
+            }
+        }
+    }
+
+    template <std::uint32_t Length, std::uint32_t ControlIndex>
+    PSPRECOMP_CONTEXT_FORCEINLINE void apply_vfpu_source_prefix_ct(float *value) const noexcept {
+        static_assert(Length >= 1u && Length <= 4u);
+        static_assert(ControlIndex < 2u);
+        const std::uint32_t prefix = vfpu_ctrl[ControlIndex];
+        if (prefix == 0xE4u) return;
+        const float o0 = value[0];
+        const float o1 = Length >= 2u ? value[1] : 0.0f;
+        const float o2 = Length >= 3u ? value[2] : 0.0f;
+        const float o3 = Length >= 4u ? value[3] : 0.0f;
+... (1235 more lines)
+
+--- include/psprecomp/codegen_policy.hpp ---
+#pragma once
+
+#include "psprecomp/decoder.hpp"
+
+#include <string_view>
+
+namespace psprecomp::codegen {
+
+// PSP cache-maintenance instructions operate on a cache that does not exist in
+// the native host mapping.  Guest RAM is already coherent, so CACHE is only a
+// hint here and must not become a host synchronization point.  SYNC remains a
+// real ordering operation.
+[[nodiscard]] constexpr std::string_view memory_ordering_statement(OpcodeKind kind) noexcept {
+    switch (kind) {
+    case OpcodeKind::Sync:
+        return "    rt.memory().memory_barrier();\n";
+    case OpcodeKind::Cache:
+        return "    // PSP CACHE is a no-op in coherent host memory.\n";
+    default:
+        return {};
+    }
+}
+
+} // namespace psprecomp::codegen
+
+--- include/psprecomp/common.hpp ---
+#pragma once
+
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+
+namespace psprecomp {
+
+class Error final : public std::runtime_error {
+public:
+    explicit Error(const std::string &message) : std::runtime_error(message) {}
+};
+
+[[nodiscard]] inline std::string hex32(std::uint32_t value) {
+    constexpr char digits[] = "0123456789ABCDEF";
+    std::string out = "0x00000000";
+    for (int i = 0; i < 8; ++i) {
+        out[9 - i] = digits[value & 0xFu];
+        value >>= 4u;
+    }
+    return out;
+}
+
+} // namespace psprecomp
+
+--- include/psprecomp/decoder.hpp ---
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace psprecomp {
+
+enum class OpcodeKind {
+    Nop,
+    Addiu, Slti, Sltiu, Andi, Ori, Xori, Lui,
+    Add, Addu, Sub, Subu, And, Or, Xor, Nor, Slt, Sltu, Max, Min, Movz, Movn,
+    Sll, Srl, Sra, Rotr, Sllv, Srlv, Srav, Rotrv, Clz, Clo, Ext, Ins, Seb, Seh, Bitrev, Wsbh, Wsbw, Sync,
+    Lw, Lwl, Lwr, Sw, Swl, Swr, Lh, Lhu, Sh, Lb, Lbu, Sb, Lwc1, Swc1, Cache,
+    Beq, Bne, Beql, Bnel, Blez, Bgtz, Blezl, Bgtzl, Bltz, Bgez, Bltzl, Bgezl, Bltzal, Bgezal, Bltzall, Bgezall, J, Jal, Jr, Jalr,
+    Mfhi, Mflo, Mthi, Mtlo,
+    Mult, Multu, Div, Divu,
+    Mfc1, Mtc1, Cfc1, Ctc1,
+    AddS, SubS, MulS, DivS, SqrtS, AbsS, MovS, NegS,
+    RoundWS, TruncWS, CeilWS, FloorWS, CvtWS, CvtSW, FpuCompare,
+    Bc1f, Bc1t, Bc1fl, Bc1tl, Bvf, Bvt, Bvfl, Bvtl,
+    Mfv, Mtv, Vpfx, Viim, Vfim, Vh2f, Vf2h, Vf2i, Vi2f, Vx2i, VmidT, Vmmov, VfpuMatrixInit, Vidt, Vcst, Vocp, VfpuHorizontal, Vrot, Vtfm, VfpuVectorInit, VfpuVec3, Vscl, Vdot, Vhdp, Vcmp, Vminmax, VfpuCompare3, Vcmov, VfpuUnary, Vmmul, Vmscl, VcrossQuat, Lvs, Svs, Lvq, Svq,
+    Syscall,
+    Vflush,
+    Vfpu,
+    Unsupported,
+};
+
+struct DecodedInstruction {
+    OpcodeKind kind{OpcodeKind::Unsupported};
+    std::uint32_t word{};
+    std::uint32_t rs{};
+    std::uint32_t rt{};
+    std::uint32_t rd{};
+    std::uint32_t sa{};
+    std::int16_t immediate{};
+    std::uint32_t target{};
+    std::string mnemonic;
+
+    [[nodiscard]] bool is_control_flow() const noexcept;
+    [[nodiscard]] bool has_delay_slot() const noexcept;
+};
+
+[[nodiscard]] DecodedInstruction decode_allegrex(std::uint32_t word);
+
+} // namespace psprecomp
+
+--- include/psprecomp/deflate.hpp ---
+#pragma once
+
+#include "psprecomp/guest_memory.hpp"
+
+#include <cstdint>
+
+namespace psprecomp {
+
+enum class RawDeflateStatus : std::uint8_t {
+    Ok,
+    OutputOverflow,
+    InvalidData,
+};
+
+struct RawDeflateResult {
+    RawDeflateStatus status{RawDeflateStatus::InvalidData};
+    std::uint32_t output_size{};
+    std::uint32_t input_consumed{};
+};
+
+// Decodes one RFC 1951 raw DEFLATE stream directly between PSP guest-memory
+// ranges. The function stops at BFINAL, reports the first byte after the
+// compressed bitstream, and uses GuestMemory's exact forward-overlap copy for
+// LZ matches. It has no zlib/miniz dependency and is therefore identical on
+// Linux and MSVC builds.
+[[nodiscard]] RawDeflateResult inflate_raw_deflate(
+    GuestMemory &memory,
+    std::uint32_t output_address,
+    std::uint32_t output_capacity,
+    std::uint32_t input_address);
+
+} // namespace psprecomp
+
+--- include/psprecomp/elf32.hpp ---
+#pragma once
+
+#include "psprecomp/guest_memory.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace psprecomp {
+
+inline constexpr std::uint16_t kElfTypePspPrx = 0xFFA0u;
+inline constexpr std::uint32_t kDefaultPspUserLoadBase = 0x08804000u;
+inline constexpr std::uint32_t kSectionTypePspRel = 0x700000A0u;
+
+struct ElfSegment {
+    std::uint32_t type{};
+    std::uint32_t offset{};
+    std::uint32_t vaddr{};
+    std::uint32_t paddr{};
+    std::uint32_t file_size{};
+    std::uint32_t memory_size{};
+    std::uint32_t flags{};
+    std::uint32_t alignment{};
+};
+
+struct ElfSection {
+    std::string name;
+    std::uint32_t type{};
+    std::uint32_t flags{};
+    std::uint32_t address{};
+    std::uint32_t offset{};
+    std::uint32_t size{};
+    std::uint32_t link{};
+    std::uint32_t info{};
+    std::uint32_t alignment{};
+    std::uint32_t entry_size{};
+};
+
+struct PspModuleInfo {
+    std::uint16_t attributes{};
+    std::uint8_t minor_version{};
+    std::uint8_t major_version{};
+    std::string name;
+    std::uint32_t gp{};
+    std::uint32_t ent_top{};
+    std::uint32_t ent_end{};
+    std::uint32_t stub_top{};
+    std::uint32_t stub_end{};
+    std::uint32_t address{};
+};
+
+struct PspImport {
+    std::string library;
+    std::uint32_t nid{};
+    std::uint32_t stub_address{};
+};
+
+
+struct PspRelocationSite {
+    std::uint32_t patch_address{};
+    std::uint32_t type{};
+    std::uint32_t patch_segment{};
+    std::uint32_t target_segment{};
+};
+
+struct RelocationStats {
+    std::uint32_t total{};
+    std::uint32_t r_mips_32{};
+    std::uint32_t r_mips_26{};
+    std::uint32_t r_mips_hi16{};
+    std::uint32_t r_mips_lo16{};
+    std::uint32_t unsupported{};
+    std::uint32_t invalid{};
+};
+
+class Elf32Image {
+public:
+    static Elf32Image from_file(const std::filesystem::path &path);
+    static Elf32Image from_bytes(std::vector<std::uint8_t> bytes, std::string source_name = "<memory>");
+
+    [[nodiscard]] std::uint32_t entry() const noexcept;
+    [[nodiscard]] std::uint32_t runtime_entry(std::uint32_t load_base = kDefaultPspUserLoadBase) const noexcept;
+    [[nodiscard]] std::uint16_t type() const noexcept;
+    [[nodiscard]] bool is_psp_prx() const noexcept;
+    [[nodiscard]] const std::vector<std::uint8_t> &bytes() const noexcept;
+    [[nodiscard]] const std::vector<ElfSegment> &segments() const noexcept;
+    [[nodiscard]] const std::vector<ElfSection> &sections() const noexcept;
+    [[nodiscard]] const std::string &source_name() const noexcept;
+
+    [[nodiscard]] std::uint32_t segment_runtime_address(std::size_t segment_index,
+                                                        std::uint32_t load_base = kDefaultPspUserLoadBase) const;
+    [[nodiscard]] std::uint32_t section_runtime_address(const ElfSection &section,
+                                                        std::uint32_t load_base = kDefaultPspUserLoadBase) const noexcept;
+
+    void load_into(GuestMemory &memory, std::uint32_t load_base = kDefaultPspUserLoadBase) const;
+    [[nodiscard]] RelocationStats apply_relocations(GuestMemory &memory,
+                                                    std::uint32_t load_base = kDefaultPspUserLoadBase) const;
+    [[nodiscard]] RelocationStats load_and_relocate(GuestMemory &memory,
+                                                   std::uint32_t load_base = kDefaultPspUserLoadBase) const;
+    [[nodiscard]] std::vector<PspRelocationSite> relocation_sites(
+        std::uint32_t load_base = kDefaultPspUserLoadBase) const;
+
+    [[nodiscard]] std::optional<PspModuleInfo> find_module_info(
+        const GuestMemory &memory, std::uint32_t load_base = kDefaultPspUserLoadBase) const;
+    [[nodiscard]] std::vector<PspImport> scan_imports(const GuestMemory &memory,
+                                                      const PspModuleInfo &module) const;
+    [[nodiscard]] std::uint32_t read_word_at_vaddr(std::uint32_t address) const;
+
+private:
+    void parse();
+    [[nodiscard]] std::span<const std::uint8_t> checked_span(std::size_t offset, std::size_t length) const;
+    [[nodiscard]] std::vector<std::uint32_t> segment_runtime_addresses(std::uint32_t load_base) const;
+
+    std::vector<std::uint8_t> bytes_;
+    std::string source_name_;
+    std::uint16_t type_{};
+    std::uint32_t entry_{};
+    std::vector<ElfSegment> segments_;
+    std::vector<ElfSection> sections_;
+};
+
+} // namespace psprecomp
+
+--- include/psprecomp/guest_memory.hpp ---
+#pragma once
+
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace psprecomp {
+
+// Each generated AOT unit is one enormous function, and MSVC stops inlining
+// into a caller that large -- measured: moving the fast paths into this header
+// grew the linked image by only 2 KB, so the calls survived.  Roughly a third of
+// the translated instructions are guest loads and stores, so the call has to go.
+#if defined(_MSC_VER)
+#define PSPRECOMP_MEMORY_FAST_PATH __forceinline
+#else
+#define PSPRECOMP_MEMORY_FAST_PATH inline __attribute__((always_inline))
+#endif
+
+class GuestMemory {
+public:
+    static constexpr std::uint32_t kVramPhysicalBase = 0x04000000u;
+    static constexpr std::uint32_t kVramSize = 2u * 1024u * 1024u;
+    static constexpr std::uint32_t kVramMirrorCount = 4u;
+    static constexpr std::uint32_t kVramAddressSpan = kVramSize * kVramMirrorCount;
+    static constexpr std::uint32_t kPhysicalBase = 0x08000000u;
+
+    explicit GuestMemory(std::uint32_t size_bytes = 32u * 1024u * 1024u);
+
+    // The AOT fast paths below index cached region pointers, so an instance may
+    // not be relocated after construction.  Runtime owns exactly one by value
+    // and never copies it; making that explicit turns a future copy into a
+    // compile error instead of a dangling read.
+    GuestMemory(const GuestMemory &) = delete;
+    GuestMemory &operator=(const GuestMemory &) = delete;
+    GuestMemory(GuestMemory &&) = delete;
+    GuestMemory &operator=(GuestMemory &&) = delete;
+
+    [[nodiscard]] std::uint32_t size() const noexcept;
+    [[nodiscard]] std::uint32_t vram_size() const noexcept;
+    // Allegrex uses cached/uncached MIPS aliases; this maps addresses such as
+    // 0x44000000 and 0x88000000 to the physical VRAM/RAM windows.
+    //
+    // Inline for the same reason as the AOT fast paths below: it is one AND, and
+    // Runtime::invoke_chained_call performs it on every translated guest call
+    // from 234 separate translation units, where an out-of-line accessor is a
+    // real call into psprecomp_core.
+    [[nodiscard]] static constexpr std::uint32_t canonical(std::uint32_t address) noexcept {
+        return address & 0x1FFFFFFFu;
+    }
+    [[nodiscard]] bool contains(std::uint32_t address, std::size_t length = 1u) const noexcept;
+
+    // cached AOT memory view. Generated units contain hundreds to
+    // thousands of guest loads/stores each. Calling the inline GuestMemory
+    // accessors still asks the optimizer to rediscover ram_data_, three limits
+    // and the immutable write-watch flag at every static site. Materialize those
+    // values once when a unit is entered, then keep them as ordinary locals that
+    // MSVC/LTCG can retain in registers across the unit's basic blocks.
+    //
+    // The underlying RAM/VRAM vectors never resize after construction and
+    // write_watch_enabled_ is fixed by the constructor, so this view remains
+    // valid across nested AOT/HLE calls. Slow/VRAM paths delegate to the owning
+    // GuestMemory and preserve the original validation/watch behavior.
+    class AotFastView {
+    public:
+        [[nodiscard]] PSPRECOMP_MEMORY_FAST_PATH std::uint8_t aot_load8(std::uint32_t address) const {
+            const std::uint32_t offset = ram_offset_of_fast(address);
+            if (offset <= ram_limit8_) return ram_data_[offset];
+            return owner_->aot_load8_slow(address);
+        }
+        [[nodiscard]] PSPRECOMP_MEMORY_FAST_PATH std::uint16_t aot_load16(std::uint32_t address) const {
+            const std::uint32_t offset = ram_offset_of_fast(address);
+            if (offset <= ram_limit16_) return GuestMemory::read_le16(ram_data_ + offset);
+            return owner_->aot_load16_slow(address);
+        }
+        [[nodiscard]] PSPRECOMP_MEMORY_FAST_PATH std::uint32_t aot_load32(std::uint32_t address) const {
+            const std::uint32_t offset = ram_offset_of_fast(address);
+            if (offset <= ram_limit32_) return GuestMemory::read_le32(ram_data_ + offset);
+            return owner_->aot_load32_slow(address);
+        }
+        PSPRECOMP_MEMORY_FAST_PATH void aot_store8(std::uint32_t address, std::uint8_t value) const {
+            const std::uint32_t offset = ram_offset_of_fast(address);
+#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)
+            if (offset <= ram_limit8_) {
+#else
+            if (!write_watch_enabled_ && offset <= ram_limit8_) {
+#endif
+                ram_data_[offset] = value;
+                return;
+            }
+            owner_->aot_store8_slow(address, value);
+        }
+        PSPRECOMP_MEMORY_FAST_PATH void aot_store16(std::uint32_t address, std::uint16_t value) const {
+            const std::uint32_t offset = ram_offset_of_fast(address);
+#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)
+            if (offset <= ram_limit16_) {
+#else
+            if (!write_watch_enabled_ && offset <= ram_limit16_) {
+#endif
+                GuestMemory::write_le16(ram_data_ + offset, value);
+                return;
+            }
+            owner_->aot_store16_slow(address, value);
+        }
+        PSPRECOMP_MEMORY_FAST_PATH void aot_store32(std::uint32_t address, std::uint32_t value) const {
+            const std::uint32_t offset = ram_offset_of_fast(address);
+#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)
+            if (offset <= ram_limit32_) {
+#else
+            if (!write_watch_enabled_ && offset <= ram_limit32_) {
+#endif
+                GuestMemory::write_le32(ram_data_ + offset, value);
+                return;
+            }
+            owner_->aot_store32_slow(address, value);
+        }
+
+    private:
+        friend class GuestMemory;
+        AotFastView(GuestMemory *owner, std::uint8_t *ram_data,
+                    std::uint32_t limit8, std::uint32_t limit16,
+                    std::uint32_t limit32, bool write_watch) noexcept
+            : owner_(owner), ram_data_(ram_data), ram_limit8_(limit8),
+              ram_limit16_(limit16), ram_limit32_(limit32),
+              write_watch_enabled_(write_watch) {}
+        [[nodiscard]] PSPRECOMP_MEMORY_FAST_PATH static constexpr std::uint32_t ram_offset_of_fast(
+            std::uint32_t address) noexcept {
+            return (address & 0x1FFFFFFFu) - GuestMemory::kPhysicalBase;
+        }
+        GuestMemory *owner_{};
+        std::uint8_t *ram_data_{};
+        std::uint32_t ram_limit8_{};
+        std::uint32_t ram_limit16_{};
+        std::uint32_t ram_limit32_{};
+        bool write_watch_enabled_{};
+    };
+
+    [[nodiscard]] PSPRECOMP_MEMORY_FAST_PATH AotFastView aot_fast_view() noexcept {
+        return AotFastView(this, ram_data_, ram_limit8_, ram_limit16_, ram_limit32_,
+                           write_watch_enabled_);
+    }
+
+    // Fast paths used only by statically generated AOT code. They retain
+    // strict fallback behavior for invalid/cross-boundary accesses and write watches.
+    //
+    // These are defined inline because the generated units are separate
+    // translation units linking against psprecomp_core without LTCG: an
+    // out-of-line accessor turned every guest load and store into a real call,
+    // and roughly a third of the translated instructions are memory accesses.
+    // The inline body covers only main RAM, which is where the overwhelming
+    // majority of guest traffic goes.  EDRAM, out-of-range and write-watched
+    // accesses fall through to the out-of-line helpers, which keep exactly the
+    // behavior these functions had when they lived entirely in the .cpp.
+    [[nodiscard]] PSPRECOMP_MEMORY_FAST_PATH std::uint8_t aot_load8(std::uint32_t address) const {
+        const std::uint32_t offset = ram_offset_of(address);
+        if (offset <= ram_limit8_) return ram_data_[offset];
+        return aot_load8_slow(address);
+    }
+    [[nodiscard]] PSPRECOMP_MEMORY_FAST_PATH std::uint16_t aot_load16(std::uint32_t address) const {
+        const std::uint32_t offset = ram_offset_of(address);
+        if (offset <= ram_limit16_) return read_le16(ram_data_ + offset);
+        return aot_load16_slow(address);
+    }
+    [[nodiscard]] PSPRECOMP_MEMORY_FAST_PATH std::uint32_t aot_load32(std::uint32_t address) const {
+        const std::uint32_t offset = ram_offset_of(address);
+        if (offset <= ram_limit32_) return read_le32(ram_data_ + offset);
+        return aot_load32_slow(address);
+    }
+    [[nodiscard]] std::uint32_t aot_load_word_left(std::uint32_t address, std::uint32_t existing) const;
+    [[nodiscard]] std::uint32_t aot_load_word_right(std::uint32_t address, std::uint32_t existing) const;
+    PSPRECOMP_MEMORY_FAST_PATH void aot_store8(std::uint32_t address, std::uint8_t value) {
+        const std::uint32_t offset = ram_offset_of(address);
+#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)
+        if (offset <= ram_limit8_) {
+#else
+        if (!write_watch_enabled_ && offset <= ram_limit8_) {
+#endif
+            ram_data_[offset] = value;
+            return;
+        }
+        aot_store8_slow(address, value);
+    }
+    PSPRECOMP_MEMORY_FAST_PATH void aot_store16(std::uint32_t address, std::uint16_t value) {
+        const std::uint32_t offset = ram_offset_of(address);
+#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)
+        if (offset <= ram_limit16_) {
+#else
+        if (!write_watch_enabled_ && offset <= ram_limit16_) {
+#endif
+            write_le16(ram_data_ + offset, value);
+            return;
+        }
+        aot_store16_slow(address, value);
+    }
+    PSPRECOMP_MEMORY_FAST_PATH void aot_store32(std::uint32_t address, std::uint32_t value) {
+        const std::uint32_t offset = ram_offset_of(address);
+#if defined(PSPRECOMP_AOT_ASSUME_NO_WRITE_WATCH)
+        if (offset <= ram_limit32_) {
+#else
+        if (!write_watch_enabled_ && offset <= ram_limit32_) {
+#endif
+            write_le32(ram_data_ + offset, value);
+            return;
+        }
+        aot_store32_slow(address, value);
+    }
+    void aot_store_word_left(std::uint32_t address, std::uint32_t value);
+    void aot_store_word_right(std::uint32_t address, std::uint32_t value);
+
+    // DEFLATE/LZ-style forward overlap copy. Unlike memmove, bytes written at
+    // the destination become immediately available as source bytes, so a short
+    // match (for example distance=1) can expand to a long repeated run.
+    // Generated AOT can use this for verified overlap-aware match-copy loops such as
+    // hot guest loops instead of executing one translated load/store per byte.
+    void aot_copy_lz_match(std::uint32_t destination, std::uint32_t source,
+                           std::uint32_t length);
+
+... (102 more lines)
+
+--- include/psprecomp/nid_registry.hpp ---
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace psprecomp {
+
+struct NidSymbol {
+    std::string library;
+    std::uint32_t nid{};
+    std::string name;
+};
+
+class NidRegistry {
+public:
+    NidRegistry();
+    void add(std::string library, std::uint32_t nid, std::string name);
+    void load_csv(const std::filesystem::path &path);
+    [[nodiscard]] std::optional<std::string> resolve(const std::string &library, std::uint32_t nid) const;
+    [[nodiscard]] std::vector<NidSymbol> all() const;
+
+private:
+    [[nodiscard]] static std::string key(const std::string &library, std::uint32_t nid);
+    std::unordered_map<std::string, NidSymbol> symbols_;
+};
+
+} // namespace psprecomp
+
+--- include/psprecomp/program_analysis.hpp ---
+#pragma once
+
+#include "psprecomp/elf32.hpp"
+
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace psprecomp {
+
+struct ExecutableRange {
+    std::uint32_t start{};
+    std::uint32_t end{};
+};
+
+struct FunctionAnalysis {
+    std::uint32_t entry{};
+    std::set<std::uint32_t> labels; // all decoded instruction addresses (delay slots excluded)
+    std::set<std::uint32_t> entry_labels; // function entry and basic-block/return continuations
+    std::set<std::uint32_t> direct_calls;
+    std::set<std::uint32_t> indirect_call_sites;
+    std::size_t basic_block_count{};
+    std::size_t unsupported_instruction_count{};
+    bool truncated{};
+};
+
+struct ProgramAnalysis {
+    std::vector<ExecutableRange> executable_ranges;
+    std::map<std::uint32_t, std::string> seeds;
+    std::vector<FunctionAnalysis> functions;
+    std::set<std::uint32_t> covered_labels;
+    std::set<std::uint32_t> covered_entry_labels;
+    std::size_t overlapping_label_count{};
+};
+
+[[nodiscard]] bool is_executable_address(const std::vector<ExecutableRange> &ranges,
+                                         std::uint32_t address) noexcept;
+
+[[nodiscard]] ProgramAnalysis analyze_program(const Elf32Image &elf,
+                                              const GuestMemory &memory,
+                                              std::uint32_t load_base,
+                                              std::size_t max_instructions_per_function = 131072u);
+
+} // namespace psprecomp
+
+--- include/psprecomp/runtime.hpp ---
+#pragma once
+
+#include "psprecomp/allegrex_context.hpp"
+#include "psprecomp/guest_memory.hpp"
+#include "psprecomp/nid_registry.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <unordered_map>
+#include <vector>
+
+namespace psprecomp {
+
+// generated direct-unit chaining stays on a zero-observer fast path.
+// Diagnostics flip this once for the process and transparently fall back to the
+// fully instrumented runtime lookup. Keeping this as a plain process-global bool
+// makes the common branch one predictable load instead of a hook/table walk.
+extern bool g_runtime_chain_observers_active;
+// Fast-path copy of the scheduler cadence. It is configured before guest
+// execution and lets compile-time direct AOT chains charge ordinary work
+// without calling an out-of-line helper on every cross-unit edge.
+extern std::uint64_t g_runtime_starvation_interval_fast;
+// Same idea for the thread-switch generation used by every compile-time direct
+// chain. Keeping it as a public fast-path scalar avoids two out-of-line accessor
+// calls per chain when the compiler cannot see through a giant generated unit.
+extern std::uint64_t g_runtime_thread_switch_generation_fast;
+
+#if defined(_MSC_VER)
+#define PSPRECOMP_RUNTIME_FORCEINLINE __forceinline
+#define PSPRECOMP_RESTRICT __restrict
+#elif defined(__GNUC__) || defined(__clang__)
+#define PSPRECOMP_RUNTIME_FORCEINLINE inline __attribute__((always_inline))
+#define PSPRECOMP_RESTRICT __restrict__
+#else
+#define PSPRECOMP_RUNTIME_FORCEINLINE inline
+#define PSPRECOMP_RESTRICT
+#endif
+
+// The cross-unit hot-register cache (AotHotRegisterCache) was removed here.  It
+// kept seven GPRs and six scalar FPRs live in a second object alongside
+// AllegrexContext for the whole duration of a generated unit.  Inside the
+// ~10,000-line single functions this corpus emits, that pushed MSVC's optimizer
+// past the point where it converges: affected units never finished compiling and
+// grew past 2 GB each, which exhausted system memory during a normal build.  The
+// last configuration observed booting on hardware (Stage 45.7) does not have it.
+struct RuntimeExecutionContextToken {
+    std::int32_t thread_uid{-1};
+    std::uint64_t switch_generation{};
+};
+
+void set_runtime_thread_identity(std::int32_t uid, const std::string &name) noexcept;
+[[nodiscard]] std::int32_t runtime_thread_uid() noexcept;
+[[nodiscard]] const char *runtime_thread_name() noexcept;
+[[nodiscard]] std::uint32_t runtime_dispatch_pc() noexcept;
+[[nodiscard]] RuntimeExecutionContextToken capture_runtime_execution_context() noexcept;
+[[nodiscard]] bool runtime_execution_context_matches(RuntimeExecutionContextToken token) noexcept;
+// Hot direct-chain guard.  The generation increments on every PSP thread
+// identity transition, including switch-away/switch-back, so one 64-bit value
+// is sufficient to detect stale native caller frames.  Keep the richer token
+// above for diagnostics and generic/indirect paths.
+[[nodiscard]] std::uint64_t runtime_thread_switch_generation() noexcept;
+[[nodiscard]] bool runtime_thread_switch_generation_matches(std::uint64_t generation) noexcept;
+
+class Runtime {
+public:
+    using RecompiledFunction = void (*)(Runtime &, AllegrexContext &);
+    using RecompiledEntryFunction = void (*)(Runtime &, AllegrexContext &, std::uint16_t,
+                                             GuestMemory::AotFastView &);
+    using HleFunction = std::function<void(Runtime &, AllegrexContext &)>;
+    using NativeFastPath = void (*)(Runtime &, AllegrexContext &);
+
+    explicit Runtime(std::uint32_t ram_size = 32u * 1024u * 1024u);
+
+    GuestMemory &memory() noexcept { return memory_; }
+    const GuestMemory &memory() const noexcept { return memory_; }
+    NidRegistry &nids() noexcept;
+    const NidRegistry &nids() const noexcept;
+
+    void register_function(std::uint32_t address, RecompiledFunction function, std::string name);
+    void register_hle(std::string library, std::uint32_t nid, HleFunction function);
+    [[nodiscard]] bool has_function(std::uint32_t address) const;
+    [[nodiscard]] std::size_t function_count() const noexcept;
+
+    void set_game_root(std::filesystem::path root);
+    [[nodiscard]] const std::filesystem::path &game_root() const noexcept;
+    [[nodiscard]] std::filesystem::path translate_path(const std::string &psp_path) const;
+
+    void run(std::uint32_t entry, std::uint64_t max_dispatches = 10'000'000u);
+    void stop(std::string reason);
+    [[nodiscard]] bool stopped() const noexcept;
+    [[nodiscard]] const std::string &stop_reason() const noexcept;
+
+    void unsupported(std::uint32_t pc, std::uint32_t instruction, const std::string &reason);
+    void arithmetic_overflow(std::uint32_t pc, std::uint32_t instruction);
+    void invoke_import(std::string_view library, std::uint32_t nid, AllegrexContext &ctx);
+    // Generated import wrappers have a stable numeric slot. Resolve the
+    // library/NID hash maps only on the first call, then invoke the bound HLE
+    // std::function directly on every subsequent frame.
+    void invoke_import_cached(std::uint32_t slot, std::string_view library,
+                              std::uint32_t nid, AllegrexContext &ctx);
+    // Executes one registered AOT function in a caller-supplied context without
+    // charging guest scheduler work. Used by host render integrations that must
+    // call a pure guest math helper with an isolated stack/context.
+    [[nodiscard]] bool invoke_isolated_aot(std::uint32_t address,
+                                           AllegrexContext &ctx);
+    // Profiles may register native replacements for selected guest functions.
+    // Generated profile code can call this API without putting game-specific
+    // addresses or implementations in the reusable runtime.
+    void register_native_fast_path(std::uint32_t address, NativeFastPath function);
+    void invoke_native_fast_path(std::uint32_t address, AllegrexContext &ctx);
+
+    // Bounded cross-unit call chaining.
+    //
+    // The hottest guest routines are five-instruction leaves in a different
+    // generated unit than their caller, so a plain `jal` costs two full outer
+    // dispatches: one to enter the leaf and one to return.  This executes an
+    // ordinary translated unit inline instead, leaving ctx.pc wherever the
+    // callee stopped so the caller can resume locally only when it matches its
+    // own return address.
+    //
+    // It stays safe because a generated unit never runs an import inline: any
+    // `jal` to an import wrapper leaves the unit through the outer loop.  Every
+    // thread switch therefore still happens with the runtime in control, and a
+    // switched context is rejected by an execution-context token before the
+    // generated caller is allowed to resume its local native frame.  Checking
+    // only the return PC is insufficient because another PSP thread can resume
+    // at the same address.  Depth is bounded so guest recursion cannot exhaust
+    // the native stack.  PSPRECOMP_NO_CHAIN=1 disables it for A/B checks.
+    [[nodiscard]] bool invoke_chained_call(AllegrexContext &ctx,
+                                           GuestMemory::AotFastView *shared_aot_mem = nullptr);
+    // Fast path for compile-time-known cross-unit targets.  Automatic AOT knows
+    // the 16 KiB unit index and can avoid the large guest-PC dispatch table.
+    // Units containing an import/HLE/host override fall back to the exact
+    // per-PC chainability path at runtime.
+    [[nodiscard]] bool invoke_chained_unit(AllegrexContext &ctx, std::uint32_t unit_index,
+                                           GuestMemory::AotFastView *shared_aot_mem = nullptr);
+
+    // compile-time unit chain.  Automatic AOT knows both the target
+    // function symbol and bucket, so the normal path becomes a direct native
+    // call.  LTCG can optimize across that edge and the CPU no longer pays an
+    // indirect function-pointer branch on every fixed cross-unit jump/JAL.
+    //
+    // The one table equality check is intentional: if install_profile() later
+    // overlays an import/HLE/host replacement in that bucket, registration
+    // poisons generated_units_[UnitIndex].  We then fall back to the old exact
+    // path and unwind to outer dispatch instead of bypassing the replacement.
+    template <auto Function, std::uint32_t UnitIndex, std::uint16_t DirectEntryId = 0u,
+              std::uint32_t DirectTargetPc = 0u>
+    [[nodiscard]] PSPRECOMP_RUNTIME_FORCEINLINE bool invoke_chained_direct(
+        AllegrexContext &ctx, GuestMemory::AotFastView *shared_aot_mem = nullptr) {
+#if defined(PSPRECOMP_AOT_PRODUCTION_FASTPATHS)
+        if (UnitIndex >= kGeneratedUnitFastCapacity || !generated_unit_layout_valid_) {
+#else
+        if (g_runtime_chain_observers_active ||
+            UnitIndex >= kGeneratedUnitFastCapacity ||
+            !generated_unit_layout_valid_) {
+#endif
+            if constexpr (DirectTargetPc != 0u) ctx.pc = DirectTargetPc;
+            return invoke_chained_unit(ctx, UnitIndex, shared_aot_mem);
+        }
+        if (generated_unit_disabled_[UnitIndex] != 0u) {
+            // A unit can be poisoned because it contains PSP import stubs while
+            // other exact entries in the same 16 KiB bucket remain ordinary AOT.
+            // codegen sends known import targets straight to outer
+            // dispatch, so for the remaining fixed targets use the exact per-PC
+            // chain table rather than pessimistically abandoning all chaining in
+            // the mixed bucket. Host/HLE overrides are still non-chainable there.
+            if constexpr (DirectTargetPc != 0u) {
+                ctx.pc = DirectTargetPc;
+                return invoke_chained_call(ctx, shared_aot_mem);
+            } else {
+                return false;
+            }
+        }
+        if (chain_depth_ >= chain_depth_limit_) {
+            // The caller removed the ordinary ctx.pc=target store from the hot
+            // path. Restore it only on the rare depth-limit unwind so the outer
+            // dispatcher still enters the exact guest destination.
+            if constexpr (DirectTargetPc != 0u) ctx.pc = DirectTargetPc;
+            return false;
+        }
+
+        // compile-time direct chains also carry their exact target
+        // PC/entry id as template constants. The generated caller therefore does
+        // not dirty AllegrexContext::pc before every successful native call; the
+        // target PC is materialized only if chaining must unwind/fallback.
+        //
+        // compile-time direct chains no longer load the global PSP
+        // thread generation before and after every native unit call.  The only
+        // safe point able to switch PSP ownership while generated frames remain
+        // nested is run_starvation_boundary(), which raises one Runtime-local
+        // invalidation flag.  All active direct ancestors see that same hot
+        // byte and unwind. This replaces two process-global 64-bit loads on
+        // every fixed cross-unit transfer with one normally-false local load.
+        struct DepthGuard {
+            std::uint32_t &depth;
+            explicit DepthGuard(std::uint32_t &value) : depth(value) { ++depth; }
+            ~DepthGuard() { --depth; }
+        } guard(chain_depth_);
+        if constexpr (DirectEntryId != 0u &&
+                      std::is_invocable_v<decltype(Function), Runtime &, AllegrexContext &, std::uint16_t,
+                                          GuestMemory::AotFastView &>) {
+            if (shared_aot_mem != nullptr) {
+                Function(*this, ctx, DirectEntryId, *shared_aot_mem);
+            } else {
+                auto local_aot_mem = memory_.aot_fast_view();
+                Function(*this, ctx, DirectEntryId, local_aot_mem);
+            }
+        } else if constexpr (DirectEntryId != 0u &&
+                             std::is_invocable_v<decltype(Function), Runtime &, AllegrexContext &, std::uint16_t>) {
+            Function(*this, ctx, DirectEntryId);
+        } else {
+            Function(*this, ctx);
+        }
+#if !defined(PSPRECOMP_AOT_PRODUCTION_FASTPATHS)
+        if (track_dispatch_counters_) {
+... (182 more lines)
+
+--- include/psprecomp/sha256.hpp ---
+#pragma once
+
+#include <filesystem>
+#include <string>
+
+namespace psprecomp {
+
+[[nodiscard]] std::string sha256_file(const std::filesystem::path &path);
+
+} // namespace psprecomp

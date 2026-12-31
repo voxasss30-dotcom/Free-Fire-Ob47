@@ -1,0 +1,104 @@
+ELF Header:
+  Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00 
+  Class:                             ELF32
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              Processor Specific: (ffa0)
+  Machine:                           MIPS R3000
+  Version:                           0x1
+  Entry point address:               0x2f5774
+  Start of program headers:          52 (bytes into file)
+  Start of section headers:          4539660 (bytes into file)
+  Flags:                             0x10a23001, noreorder, gs464, eabi32, mips2
+  Size of this header:               52 (bytes)
+  Size of program headers:           32 (bytes)
+  Number of program headers:         3
+  Size of section headers:           40 (bytes)
+  Number of section headers:         64
+  Section header string table index: 63
+
+Section Headers:
+  [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
+  [ 0]                   NULL            00000000 000000 000000 00      0   0  0
+  [ 1]                   PROGBITS        00000000 0000a0 415494 00  AX  0   0 16
+  [ 2]                   LOPROC+0xa0     00000000 454f0c 0e8948 08     61   1  4
+  [ 3]                   PROGBITS        00415494 415534 000008 00  AX  0   0  4
+  [ 4]                   PROGBITS        0041549c 41553c 000010 00  AX  0   0  4
+  [ 5]                   PROGBITS        004154ac 41554c 000010 00  AX  0   0  4
+  [ 6]                   PROGBITS        004154bc 41555c 000018 00  AX  0   0  4
+  [ 7]                   PROGBITS        004154d4 415574 0000a0 00  AX  0   0  4
+  [ 8]                   PROGBITS        00415574 415614 000010 00  AX  0   0  4
+  [ 9]                   PROGBITS        00415584 415624 000008 00  AX  0   0  4
+  [10]                   PROGBITS        0041558c 41562c 000058 00  AX  0   0  4
+  [11]                   PROGBITS        004155e4 415684 000030 00  AX  0   0  4
+  [12]                   PROGBITS        00415614 4156b4 000010 00  AX  0   0  4
+  [13]                   PROGBITS        00415624 4156c4 000030 00  AX  0   0  4
+  [14]                   PROGBITS        00415654 4156f4 000008 00  AX  0   0  4
+  [15]                   PROGBITS        0041565c 4156fc 000008 00  AX  0   0  4
+  [16]                   PROGBITS        00415664 415704 000030 00  AX  0   0  4
+  [17]                   PROGBITS        00415694 415734 000040 00  AX  0   0  4
+  [18]                   PROGBITS        004156d4 415774 000128 00  AX  0   0  4
+  [19]                   PROGBITS        004157fc 41589c 000030 00  AX  0   0  4
+  [20]                   PROGBITS        0041582c 4158cc 000018 00  AX  0   0  4
+  [21]                   PROGBITS        00415844 4158e4 000038 00  AX  0   0  4
+  [22]                   PROGBITS        0041587c 41591c 000010 00  AX  0   0  4
+  [23]                   PROGBITS        0041588c 41592c 000038 00  AX  0   0  4
+  [24]                   PROGBITS        004158c4 415964 0000c0 00  AX  0   0  4
+  [25]                   PROGBITS        00415984 415a24 000028 00  AX  0   0  4
+  [26]                   PROGBITS        004159ac 415a4c 000020 00  AX  0   0  4
+  [27]                   PROGBITS        004159cc 415a6c 0000c8 00  AX  0   0  4
+  [28]                   PROGBITS        00415a94 415b34 000068 00  AX  0   0  4
+  [29]                   PROGBITS        00415afc 415b9c 000070 00  AX  0   0  4
+  [30]                   PROGBITS        00415b6c 415c0c 0000d8 00  AX  0   0  4
+  [31]                   PROGBITS        00415c44 415ce4 000018 00  AX  0   0  4
+  [32]                   PROGBITS        00415c5c 415cfc 000040 00  AX  0   0  4
+  [33]                   PROGBITS        00415c9c 415d3c 000008 00  AX  0   0  4
+  [34]                   PROGBITS        00415ca4 415d44 000078 00  AX  0   0  4
+  [35]                   PROGBITS        00415d1c 415dbc 000004 00  WA  0   0  4
+  [36]                   PROGBITS        00415d20 415dc0 000010 00   A  0   0  4
+  [37]                   LOPROC+0xa0     00000000 53d854 000008 08     61  36  4
+  [38]                   PROGBITS        00415d30 415dd0 000004 00  WA  0   0  4
+  [39]                   PROGBITS        00415d34 415dd4 000004 00  WA  0   0  4
+  [40]                   PROGBITS        00415d38 415dd8 000280 00   A  0   0  4
+  [41]                   LOPROC+0xa0     00000000 53d85c 000300 08     61  40  4
+  [42]                   PROGBITS        00415fb8 416058 000004 00  WA  0   0  4
+  [43]                   PROGBITS        00415fbc 41605c 000034 00  WA  0   0  4
+  [44]                   LOPROC+0xa0     00000000 53db5c 000020 08     61  43  4
+  [45]                   PROGBITS        00415ff0 416090 000268 00   A  0   0  4
+  [46]                   LOPROC+0xa0     00000000 53db7c 000030 08     61  45  4
+  [47]                   PROGBITS        00416258 4162f8 000444 00   A  0   0  4
+  [48]                   PROGBITS        004166a0 416740 017a40 00   A  0   0 16
+  [49]                   LOPROC+0xa0     00000000 53dbac 00afa8 08     61  48  4
+  [50]                   PROGBITS        0042e0e0 42e180 024934 00  WA  0   0 16
+  [51]                   LOPROC+0xa0     00000000 548b54 01cdc0 08     61  50  4
+  [52]                   PROGBITS        00452a14 452ab4 0000b0 00  WA  0   0  4
+  [53]                   LOPROC+0xa0     00000000 565914 000018 08     61  52  4
+  [54]                   PROGBITS        00452ac4 452b64 000008 00   A  0   0  4
+  [55]                   PROGBITS        00452acc 452b6c 000008 00   A  0   0  4
+  [56]                   PROGBITS        00452ad8 452b80 000438 00  WA  0   0  8
+  [57]                   LOPROC+0xa0     00000000 56592c 000430 08     61  56  4
+  [58]                   PROGBITS        00452f10 452fb8 001090 00  WA  0   0  4
+  [59]                   LOPROC+0xa0     00000000 565d5c 000e80 08     61  58  4
+  [60]                   NOBITS          00453fc0 454068 05ba00 00  WA  0   0 64
+  [61]                   SYMTAB          00000000 566bdc 000010 10     62   0  4
+  [62]                   STRTAB          00000000 566bec 000001 00      0   0  1
+  [63]                   STRTAB          00000000 454048 0004c4 00      0   0  1
+Key to Flags:
+  W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
+  L (link order), O (extra OS processing required), G (group), T (TLS),
+  C (compressed), x (unknown), o (OS specific), E (exclude),
+  D (mbind), p (processor specific)
+
+Program Headers:
+  Type           Offset   VirtAddr   PhysAddr   FileSiz MemSiz  Flg Align
+  LOAD           0x0000a0 0x00000000 0x0041605c 0x452ad4 0x452ad4 RWE 0x10
+  LOAD           0x452b80 0x00452ad8 0x00000000 0x014c8 0x5cee8 RW  0x40
+  LOPROC+0xa0    0x454f0c 0x00000000 0x00000000 0x111cd0 0x00000     0x10
+
+ Section to Segment mapping:
+  Segment Sections...
+   00                                                    
+   01        
+   02               

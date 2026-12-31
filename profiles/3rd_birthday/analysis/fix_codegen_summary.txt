@@ -1,0 +1,15 @@
+=== fix_psprecomp_codegen.py (v3-unchain-missing) ===
+Generated C++ sources: 36, headers: 1
+Last 5 source files: ['generated_unit_0030.cpp', 'generated_unit_0031.cpp', 'generated_unit_0032.cpp', 'generated_unit_0033.cpp', 'generated_unit_0034.cpp']
+Observed local_pc types: {}
+Observed entry_id types: {}
+Collected recomp_unit_* decls: 35 (static skipped: 0, header decls: 35)
+Patched 35/36 file(s) (local_pc='std::uint32_t', entry_id='std::uint32_t', forward_decls_added=0, missing_chained_rewritten=1).
+=== Rewritten missing invoke_chained_direct sites ===
+  [context] generated_unit_0033.cpp:22475 missing target recomp_unit_0042:
+       22473:     ctx.gpr[31] = (0x08C38ED0u);
+       22474:     ctx.fpr[6] = std::bit_cast<float>(aot_mem.aot_load32(ctx.gpr[31] + static_cast<std::uint32_t>(8150)));
+    >> 22475:     if (rt.invoke_chained_direct<&recomp_unit_0042, 42u>(ctx, &aot_mem) && ctx.pc == 0x08C38ED0u) goto L_08C38ED0;
+       22476:     return;
+       22477: L_08C38ED0:
+    -> rewritten expr to: false (next='return;')

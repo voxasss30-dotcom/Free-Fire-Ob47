@@ -1,0 +1,31 @@
+{
+  "input": "/home/runner/work/Free-Fire-Ob47/Free-Fire-Ob47/work/extracted/GAME_DECRYPTED.ELF",
+  "sha256": "6e9e445140d46e5e1ae6186abab01650babd044f9b66a2178e589c1af7209fdc",
+  "elf_type": 65440,
+  "is_psp_prx": true,
+  "load_base": "0x08804000",
+  "entry_relative": "0x002F5774",
+  "entry_runtime": "0x08AF9774",
+  "relocations": {"total":140186,"r_mips_32":21105,"r_mips_26":58378,"r_mips_hi16":26308,"r_mips_lo16":34395,"unsupported":0,"invalid":0},
+  "segments": [
+    {"index":0,"type":1,"vaddr_relative":"0x00000000","vaddr_runtime":"0x08804000","filesz":4532948,"memsz":4532948,"flags":7},
+    {"index":1,"type":1,"vaddr_relative":"0x00452AD8","vaddr_runtime":"0x08C56AD8","filesz":5320,"memsz":380648,"flags":6},
+    {"index":2,"type":1879048352,"vaddr_relative":"0x00000000","vaddr_runtime":"0x08804000","filesz":1121488,"memsz":0,"flags":0}
+  ],
+  "module": null,
+  "import_count": 0,
+  "import_libraries": {
+  },
+  "function_seed_count": 26204,
+  "automatic_analysis": {
+    "function_count": 26204,
+    "unique_instruction_labels": 948368,
+    "unique_block_entries": 182614,
+    "basic_block_count_with_overlap": 238513,
+    "indirect_call_sites": 5079,
+    "unsupported_instruction_occurrences": 9292,
+    "overlapping_label_occurrences": 55899,
+    "truncated_functions": 0
+  },
+  "artifacts": {"imports_csv":"psp_report_imports.csv","function_seeds_csv":"psp_report_function_seeds.csv","automatic_functions_csv":"psp_report_functions_auto.csv"}
+}

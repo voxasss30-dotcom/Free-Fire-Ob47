@@ -1,17 +1,23 @@
 #include <jni.h>
+#include <android/asset_manager.h>
+#include <android/asset_manager_jni.h>
 #include <android/log.h>
 
 #include <atomic>
 #include <chrono>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "aaudio_backend.h"
 #include "gles3_renderer.h"
 #include "hle_ctrl.h"
 #include "hle_io.h"
+#include "hle_nids_ulus10567.h"
+#include "hle_runtime_bind.h"
 #include "hle_system.h"
 #include "iso9660_reader.h"
 
@@ -28,11 +34,16 @@ struct EngineState {
     t3b::Gles3Renderer renderer;
     t3b::HleSystem system{renderer};
     t3b::AAudioBackend audio;
+    t3b::RuntimeHost runtime;
     std::atomic<bool> running{false};
     std::atomic<bool> paused{false};
     std::atomic<bool> audio_enabled{true};
     std::mutex status_mutex;
     std::string status{"Idle"};
+    std::string app_files_dir;
+    std::mutex asset_mutex;
+    jobject asset_mgr_ref = nullptr;
+    AAssetManager* asset_mgr = nullptr;
     std::thread game_thread;
 };
 
@@ -63,6 +74,71 @@ std::string JStringToStd(JNIEnv* env, jstring s) {
     return out;
 }
 
+bool HasElfMagic(const std::vector<uint8_t>& buf) {
+    return buf.size() >= 64 &&
+           buf[0] == 0x7Fu && buf[1] == 'E' && buf[2] == 'L' && buf[3] == 'F';
+}
+
+bool LoadElfFromAsset(EngineState& e, const char* asset_name, std::vector<uint8_t>& out) {
+    std::lock_guard<std::mutex> lock(e.asset_mutex);
+    if (!e.asset_mgr) return false;
+    AAsset* asset = AAssetManager_open(e.asset_mgr, asset_name, AASSET_MODE_BUFFER);
+    if (!asset) return false;
+    const off64_t len = AAsset_getLength64(asset);
+    if (len < 64 || len > 64 * 1024 * 1024) {
+        AAsset_close(asset);
+        return false;
+    }
+    out.resize(static_cast<size_t>(len));
+    size_t read_total = 0;
+    while (read_total < out.size()) {
+        const int n = AAsset_read(asset, out.data() + read_total, out.size() - read_total);
+        if (n <= 0) break;
+        read_total += static_cast<size_t>(n);
+    }
+    AAsset_close(asset);
+    if (read_total != out.size() || !HasElfMagic(out)) {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
+bool LoadElfFromHostFile(const std::string& path, std::vector<uint8_t>& out) {
+    if (path.empty()) return false;
+    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+    if (!ifs.is_open()) return false;
+    const std::streamsize sz = ifs.tellg();
+    if (sz < 64 || sz > 64 * 1024 * 1024) return false;
+    ifs.seekg(0, std::ios::beg);
+    out.resize(static_cast<size_t>(sz));
+    if (!ifs.read(reinterpret_cast<char*>(out.data()), sz) || !HasElfMagic(out)) {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
+bool LoadElfFromIso(t3b::HleIo& io, const char* iso_path, int64_t file_size, std::vector<uint8_t>& out) {
+    if (file_size < 64 || file_size > 64 * 1024 * 1024) return false;
+    const int32_t fd = io.SceIoOpen(iso_path, 0x0001 /* PSP_O_RDONLY */, 0);
+    if (fd < 0) return false;
+    out.resize(static_cast<size_t>(file_size));
+    size_t got_total = 0;
+    while (got_total < out.size()) {
+        const int32_t chunk = static_cast<int32_t>(std::min<size_t>(out.size() - got_total, 1024u * 1024u));
+        const int32_t n = io.SceIoRead(fd, out.data() + got_total, chunk);
+        if (n <= 0) break;
+        got_total += static_cast<size_t>(n);
+    }
+    io.SceIoClose(fd);
+    if (got_total != out.size() || !HasElfMagic(out)) {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 extern "C" {
@@ -70,12 +146,30 @@ extern "C" {
 JNIEXPORT void JNICALL
 Java_com_the3rdbirthday_recomp_NativeBridge_nativeInit(JNIEnv* env, jobject /*thiz*/, jstring appFilesDir) {
     auto& e = Engine();
-    e.io.SetMemStickRoot(JStringToStd(env, appFilesDir));
-#if PSPRECOMP_HAS_GAME_CODE
-    SetStatus("Siap (PSPRecomp codegen tertaut)");
-#else
-    SetStatus("Host siap (belum ada generated C++ PSPRecomp)");
-#endif
+    const std::string dir = JStringToStd(env, appFilesDir);
+    e.app_files_dir = dir;
+    e.io.SetMemStickRoot(dir);
+    if (t3b::RuntimeHost::HasCompiledGameRuntime()) {
+        SetStatus("Siap (PSPRecomp runtime + 273 stub tertaut)");
+    } else {
+        SetStatus("Host siap (belum ada generated C++ PSPRecomp)");
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_the3rdbirthday_recomp_NativeBridge_nativeSetAssetManager(
+    JNIEnv* env, jobject /*thiz*/, jobject assetManager) {
+    auto& e = Engine();
+    std::lock_guard<std::mutex> lock(e.asset_mutex);
+    if (e.asset_mgr_ref) {
+        env->DeleteGlobalRef(e.asset_mgr_ref);
+        e.asset_mgr_ref = nullptr;
+        e.asset_mgr = nullptr;
+    }
+    if (assetManager) {
+        e.asset_mgr_ref = env->NewGlobalRef(assetManager);
+        e.asset_mgr = AAssetManager_fromJava(env, e.asset_mgr_ref);
+    }
 }
 
 JNIEXPORT jboolean JNICALL
@@ -111,15 +205,6 @@ Java_com_the3rdbirthday_recomp_NativeBridge_nativeStartGame(JNIEnv* /*env*/, job
     e.paused.store(false);
 
     e.game_thread = std::thread([&e]() {
-        // Real ELF layout from profiles/3rd_birthday/analysis/psp_report.json (ULUS10567)
-        constexpr uint32_t kLoadBase = 0x08804000u;
-        constexpr uint32_t kEntryRuntime = 0x08AF9774u;
-        constexpr uint32_t kSeg0Runtime = 0x08804000u;
-        constexpr uint32_t kSeg0FileSize = 4532948u;
-        constexpr uint32_t kSeg1Runtime = 0x08C56AD8u;
-        constexpr uint32_t kSeg1FileSize = 5320u;
-        constexpr uint32_t kSeg1MemSize = 380648u;
-
         t3b::PspIoStat st{};
         const char* candidates[] = {
             "disc0:/PSP_GAME/SYSDIR/EBOOT.BIN",
@@ -127,6 +212,7 @@ Java_com_the3rdbirthday_recomp_NativeBridge_nativeStartGame(JNIEnv* /*env*/, job
         };
         std::string found_exec;
         std::string exec_kind = "unknown";
+        int64_t found_size = 0;
         for (const char* p : candidates) {
             if (e.io.SceIoGetstat(p, st) == 0 && st.size > 0) {
                 int fd = e.io.SceIoOpen(p, 0x0001 /* PSP_O_RDONLY */, 0);
@@ -138,19 +224,22 @@ Java_com_the3rdbirthday_recomp_NativeBridge_nativeStartGame(JNIEnv* /*env*/, job
                         if (hdr[0] == 0x7F && hdr[1] == 'E' && hdr[2] == 'L' && hdr[3] == 'F') {
                             exec_kind = "ELF";
                             found_exec = p;
+                            found_size = st.size;
                             break;
                         }
                         if (hdr[0] == '~' && hdr[1] == 'P' && hdr[2] == 'S' && hdr[3] == 'P') {
                             exec_kind = "~PSP";
                             found_exec = p;
+                            found_size = st.size;
                             break;
                         }
                         if (hdr[0] == 0 && hdr[1] == 0 && hdr[2] == 0 && hdr[3] == 0) {
                             exec_kind = "ZEROED";
-                            if (found_exec.empty()) found_exec = p;
+                            if (found_exec.empty()) { found_exec = p; found_size = st.size; }
                         } else if (found_exec.empty()) {
                             exec_kind = "RAW";
                             found_exec = p;
+                            found_size = st.size;
                         }
                     }
                 }
@@ -162,20 +251,48 @@ Java_com_the3rdbirthday_recomp_NativeBridge_nativeStartGame(JNIEnv* /*env*/, job
             return;
         }
         LOGI("Verified ULUS10567 layout: base=0x%08X entry=0x%08X seg0=0x%08X(%uB) seg1=0x%08X(%u/%uB)",
-             kLoadBase, kEntryRuntime, kSeg0Runtime, kSeg0FileSize, kSeg1Runtime, kSeg1FileSize, kSeg1MemSize);
+             t3b::kUlus10567LoadBase, t3b::kUlus10567EntryRuntime,
+             t3b::kUlus10567Seg0Runtime, t3b::kUlus10567Seg0FileSize,
+             t3b::kUlus10567Seg1Runtime, t3b::kUlus10567Seg1FileSize, t3b::kUlus10567Seg1MemSize);
         LOGI("ISO executable: %s (format=%s, size=%lld)",
-             found_exec.c_str(), exec_kind.c_str(), static_cast<long long>(st.size));
+             found_exec.c_str(), exec_kind.c_str(), static_cast<long long>(found_size));
 
-        // Initialize PSP hardware memory map (heap starts cleanly after real seg1 BSS end 0x08CB39C0)
-        e.system.Reset(kSeg1Runtime + kSeg1MemSize);
+        // Initialize PSP hardware memory map (heap starts after real seg1 BSS end 0x08CB39C0)
+        e.system.Reset(t3b::kUlus10567HeapStart);
         e.audio.SetEnabled(e.audio_enabled.load(std::memory_order_relaxed));
         e.audio.Start();
 
-#if PSPRECOMP_HAS_GAME_CODE
-        SetStatus("Siap boot " + e.iso.GetDiscId() + " (" + exec_kind + " @ 0x08AF9774)");
-#else
-        SetStatus("ISO OK (" + found_exec + ", " + exec_kind + ") | Menunggu codegen PSPRecomp");
-#endif
+        // Locate decrypted ELF bytes for Elf32Image::load_and_relocate
+        std::vector<uint8_t> elf_bytes;
+        std::string elf_source;
+        if (exec_kind == "ELF" && LoadElfFromIso(e.io, found_exec.c_str(), found_size, elf_bytes)) {
+            elf_source = found_exec;
+        } else if (LoadElfFromAsset(e, "GAME_DECRYPTED.ELF", elf_bytes)) {
+            elf_source = "assets/GAME_DECRYPTED.ELF";
+        } else if (LoadElfFromHostFile(e.app_files_dir + "/GAME_DECRYPTED.ELF", elf_bytes)) {
+            elf_source = "files/GAME_DECRYPTED.ELF";
+        }
+
+        if (t3b::RuntimeHost::HasCompiledGameRuntime()) {
+            t3b::BootContext boot_ctx{
+                e.io,
+                e.ctrl,
+                e.system,
+                e.renderer,
+                e.audio,
+                e.running,
+                e.paused,
+                std::move(elf_bytes),
+                elf_source
+            };
+            SetStatus("Booting " + e.iso.GetDiscId() + " (" +
+                      (elf_source.empty() ? "tanpa ELF" : elf_source) + ")");
+            e.runtime.RunGame(boot_ctx);
+            SetStatus(e.runtime.GetShortStatus());
+        } else {
+            SetStatus("ISO OK (" + found_exec + ", " + exec_kind + ") | Menunggu codegen PSPRecomp");
+        }
+
         while (e.running.load()) {
             if (e.paused.load()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(16));
@@ -263,20 +380,36 @@ Java_com_the3rdbirthday_recomp_NativeBridge_nativeResume(JNIEnv* /*env*/, jobjec
 }
 
 JNIEXPORT void JNICALL
-Java_com_the3rdbirthday_recomp_NativeBridge_nativeDestroy(JNIEnv* /*env*/, jobject /*thiz*/) {
+Java_com_the3rdbirthday_recomp_NativeBridge_nativeDestroy(JNIEnv* env, jobject /*thiz*/) {
     auto& e = Engine();
     e.running.store(false);
+    e.runtime.RequestStop("nativeDestroy");
     if (e.game_thread.joinable()) {
         e.game_thread.join();
     }
     e.audio.Stop();
     e.renderer.Release();
+    std::lock_guard<std::mutex> lock(e.asset_mutex);
+    if (e.asset_mgr_ref) {
+        env->DeleteGlobalRef(e.asset_mgr_ref);
+        e.asset_mgr_ref = nullptr;
+        e.asset_mgr = nullptr;
+    }
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_the3rdbirthday_recomp_NativeBridge_nativeGetStatus(JNIEnv* env, jobject /*thiz*/) {
-    const std::string status = GetStatus();
+    const std::string live = t3b::RuntimeHost::HasCompiledGameRuntime()
+                                 ? Engine().runtime.GetShortStatus()
+                                 : GetStatus();
+    const std::string status = (live == "Idle" || live.empty()) ? GetStatus() : live;
     return env->NewStringUTF(status.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_the3rdbirthday_recomp_NativeBridge_nativeGetDiagnostics(JNIEnv* env, jobject /*thiz*/) {
+    const std::string text = Engine().runtime.FormatDiagnostics();
+    return env->NewStringUTF(text.c_str());
 }
 
 }  // extern "C"

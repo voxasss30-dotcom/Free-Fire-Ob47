@@ -40,6 +40,11 @@ on:
           - "-O0"
           - "-O1"
           - "-O2"
+      embed_decrypted_elf:
+        description: "Embed decrypted GAME_DECRYPTED.ELF (~4.5 MB) into private APK assets so Elf32Image boots immediately on phone"
+        required: false
+        type: boolean
+        default: true
   push:
     branches:
       - main
@@ -331,6 +336,18 @@ jobs:
             "${GITHUB_WORKSPACE}/profiles/${PROFILE_NAME}" \
             "${GITHUB_WORKSPACE}/app/src/main/cpp/generated"
 
+      - name: Stage decrypted ELF into private APK assets (when enabled)
+        run: |
+          set -euo pipefail
+          EMBED="${{ inputs.embed_decrypted_elf }}"
+          if [[ "${EMBED}" == "" || "${EMBED}" == "true" ]]; then
+            mkdir -p "${GITHUB_WORKSPACE}/app/src/main/assets"
+            cp "${GAME_ELF_PATH}" "${GITHUB_WORKSPACE}/app/src/main/assets/GAME_DECRYPTED.ELF"
+            ls -lh "${GITHUB_WORKSPACE}/app/src/main/assets/GAME_DECRYPTED.ELF"
+          else
+            echo "Skipping GAME_DECRYPTED.ELF asset embedding (user disabled)."
+          fi
+
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -340,9 +357,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ccache
-          key: ccache-arm64-${{ env.PROFILE_NAME }}-${{ inputs.gen_opt_level || '-O0' }}-${{ hashFiles('scripts/fix_psprecomp_codegen.py', 'app/src/main/cpp/CMakeLists.txt') }}-${{ github.run_id }}
+          key: ccache-arm64-${{ env.PROFILE_NAME }}-${{ inputs.gen_opt_level || '-O0' }}-${{ hashFiles('scripts/fix_psprecomp_codegen.py', 'scripts/emit_generated_bridge.py', 'app/src/main/cpp/CMakeLists.txt') }}-${{ github.run_id }}
           restore-keys: |
-            ccache-arm64-${{ env.PROFILE_NAME }}-${{ inputs.gen_opt_level || '-O0' }}-${{ hashFiles('scripts/fix_psprecomp_codegen.py', 'app/src/main/cpp/CMakeLists.txt') }}-
+            ccache-arm64-${{ env.PROFILE_NAME }}-${{ inputs.gen_opt_level || '-O0' }}-${{ hashFiles('scripts/fix_psprecomp_codegen.py', 'scripts/emit_generated_bridge.py', 'app/src/main/cpp/CMakeLists.txt') }}-
             ccache-arm64-${{ env.PROFILE_NAME }}-${{ inputs.gen_opt_level || '-O0' }}-
 
       - name: Build Android ARM64 APK (lib3rdbirthday.so + Java/Kotlin host)
@@ -386,6 +403,9 @@ jobs:
               cat "profiles/${PROFILE_NAME}/analysis/fix_codegen_summary.txt"
             else
               echo "WARNING: fix_codegen_summary.txt missing (older fix_psprecomp_codegen.py ran?)"
+            fi
+            if [[ -f "profiles/${PROFILE_NAME}/analysis/generated_bridge_info.txt" ]]; then
+              cat "profiles/${PROFILE_NAME}/analysis/generated_bridge_info.txt"
             fi
             free -h
             ccache -s || true

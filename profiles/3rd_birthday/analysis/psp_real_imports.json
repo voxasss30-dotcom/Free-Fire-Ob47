@@ -1,0 +1,1432 @@
+{
+  "found": true,
+  "load_base": "0x08804000",
+  "entry_runtime": "0x08AF9774",
+  "module": {
+    "name": "pe",
+    "version": "1.1",
+    "modattribute": "0x0000",
+    "file_offset": "0x0041605C",
+    "gp_value": "0x00000000",
+    "ent_top": "0x00415D20",
+    "ent_end": "0x00415D30",
+    "stub_top": "0x00415D38",
+    "stub_end": "0x00415FB8"
+  },
+  "library_count": 32,
+  "total_imports": 273,
+  "libraries": [
+    {
+      "library": "sceUtility",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 15,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x2A2B3DE0",
+          "stub_address": "0x08C19CA4"
+        },
+        {
+          "nid": "0x2AD8E239",
+          "stub_address": "0x08C19CAC"
+        },
+        {
+          "nid": "0x4928BD96",
+          "stub_address": "0x08C19CB4"
+        },
+        {
+          "nid": "0x4DB1E739",
+          "stub_address": "0x08C19CBC"
+        },
+        {
+          "nid": "0x50C4CD57",
+          "stub_address": "0x08C19CC4"
+        },
+        {
+          "nid": "0x6332AA39",
+          "stub_address": "0x08C19CCC"
+        },
+        {
+          "nid": "0x67AF3428",
+          "stub_address": "0x08C19CD4"
+        },
+        {
+          "nid": "0x8874DBE0",
+          "stub_address": "0x08C19CDC"
+        },
+        {
+          "nid": "0x91E70E35",
+          "stub_address": "0x08C19CE4"
+        },
+        {
+          "nid": "0x95FC253B",
+          "stub_address": "0x08C19CEC"
+        },
+        {
+          "nid": "0x9790B33C",
+          "stub_address": "0x08C19CF4"
+        },
+        {
+          "nid": "0x9A1C91D7",
+          "stub_address": "0x08C19CFC"
+        },
+        {
+          "nid": "0xD4B95FFB",
+          "stub_address": "0x08C19D04"
+        },
+        {
+          "nid": "0xE49BFE92",
+          "stub_address": "0x08C19D0C"
+        },
+        {
+          "nid": "0xF88155F6",
+          "stub_address": "0x08C19D14"
+        }
+      ]
+    },
+    {
+      "library": "sceDmac",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 1,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x617F3FE6",
+          "stub_address": "0x08C19C9C"
+        }
+      ]
+    },
+    {
+      "library": "sceUmdUser",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 8,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x20628E6F",
+          "stub_address": "0x08C19C5C"
+        },
+        {
+          "nid": "0x46EBB729",
+          "stub_address": "0x08C19C64"
+        },
+        {
+          "nid": "0x4A9E5E29",
+          "stub_address": "0x08C19C6C"
+        },
+        {
+          "nid": "0x56202973",
+          "stub_address": "0x08C19C74"
+        },
+        {
+          "nid": "0x6B4A146C",
+          "stub_address": "0x08C19C7C"
+        },
+        {
+          "nid": "0xAEE7404D",
+          "stub_address": "0x08C19C84"
+        },
+        {
+          "nid": "0xBD2BDE07",
+          "stub_address": "0x08C19C8C"
+        },
+        {
+          "nid": "0xC6183D47",
+          "stub_address": "0x08C19C94"
+        }
+      ]
+    },
+    {
+      "library": "sceRtc",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 3,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x011F03C1",
+          "stub_address": "0x08C19C44"
+        },
+        {
+          "nid": "0x3F7AD767",
+          "stub_address": "0x08C19C4C"
+        },
+        {
+          "nid": "0x7ED29E40",
+          "stub_address": "0x08C19C54"
+        }
+      ]
+    },
+    {
+      "library": "sceSasCore",
+      "version": "0x0011",
+      "attribute": "0x4009",
+      "entry_bytes": 20,
+      "stub_count": 27,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x019B25EB",
+          "stub_address": "0x08C19B6C"
+        },
+        {
+          "nid": "0x07F58C24",
+          "stub_address": "0x08C19B74"
+        },
+        {
+          "nid": "0x267A6DD2",
+          "stub_address": "0x08C19B7C"
+        },
+        {
+          "nid": "0x2C8E6AB3",
+          "stub_address": "0x08C19B84"
+        },
+        {
+          "nid": "0x33D4AB37",
+          "stub_address": "0x08C19B8C"
+        },
+        {
+          "nid": "0x42778A9F",
+          "stub_address": "0x08C19B94"
+        },
+        {
+          "nid": "0x440CA7D8",
+          "stub_address": "0x08C19B9C"
+        },
+        {
+          "nid": "0x50A14DFC",
+          "stub_address": "0x08C19BA4"
+        },
+        {
+          "nid": "0x5F9529F6",
+          "stub_address": "0x08C19BAC"
+        },
+        {
+          "nid": "0x68A46B95",
+          "stub_address": "0x08C19BB4"
+        },
+        {
+          "nid": "0x74AE582A",
+          "stub_address": "0x08C19BBC"
+        },
+        {
+          "nid": "0x76F01ACA",
+          "stub_address": "0x08C19BC4"
+        },
+        {
+          "nid": "0x787D04D5",
+          "stub_address": "0x08C19BCC"
+        },
+        {
+          "nid": "0x99944089",
+          "stub_address": "0x08C19BD4"
+        },
+        {
+          "nid": "0x9EC3676A",
+          "stub_address": "0x08C19BDC"
+        },
+        {
+          "nid": "0xA0CF2FA4",
+          "stub_address": "0x08C19BE4"
+        },
+        {
+          "nid": "0xA3589D81",
+          "stub_address": "0x08C19BEC"
+        },
+        {
+          "nid": "0xAD84D37F",
+          "stub_address": "0x08C19BF4"
+        },
+        {
+          "nid": "0xB7660A23",
+          "stub_address": "0x08C19BFC"
+        },
+        {
+          "nid": "0xBD11B7C2",
+          "stub_address": "0x08C19C04"
+        },
+        {
+          "nid": "0xCBCD4F79",
+          "stub_address": "0x08C19C0C"
+        },
+        {
+          "nid": "0xD1E0A01E",
+          "stub_address": "0x08C19C14"
+        },
+        {
+          "nid": "0xD5A229C9",
+          "stub_address": "0x08C19C1C"
+        },
+        {
+          "nid": "0xE175EF66",
+          "stub_address": "0x08C19C24"
+        },
+        {
+          "nid": "0xE1CD9561",
+          "stub_address": "0x08C19C2C"
+        },
+        {
+          "nid": "0xE855BF76",
+          "stub_address": "0x08C19C34"
+        },
+        {
+          "nid": "0xF983B186",
+          "stub_address": "0x08C19C3C"
+        }
+      ]
+    },
+    {
+      "library": "sceAudio",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 14,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x01562BA3",
+          "stub_address": "0x08C19AFC"
+        },
+        {
+          "nid": "0x2D53F36E",
+          "stub_address": "0x08C19B04"
+        },
+        {
+          "nid": "0x43196845",
+          "stub_address": "0x08C19B0C"
+        },
+        {
+          "nid": "0x63F2889C",
+          "stub_address": "0x08C19B14"
+        },
+        {
+          "nid": "0x647CEF33",
+          "stub_address": "0x08C19B1C"
+        },
+        {
+          "nid": "0x136CAF51",
+          "stub_address": "0x08C19B24"
+        },
+        {
+          "nid": "0x13F592BC",
+          "stub_address": "0x08C19B2C"
+        },
+        {
+          "nid": "0x5EC81C55",
+          "stub_address": "0x08C19B34"
+        },
+        {
+          "nid": "0x6FC46853",
+          "stub_address": "0x08C19B3C"
+        },
+        {
+          "nid": "0x95FD0C2D",
+          "stub_address": "0x08C19B44"
+        },
+        {
+          "nid": "0xB011922F",
+          "stub_address": "0x08C19B4C"
+        },
+        {
+          "nid": "0xB7E1D8E7",
+          "stub_address": "0x08C19B54"
+        },
+        {
+          "nid": "0xCB2E439E",
+          "stub_address": "0x08C19B5C"
+        },
+        {
+          "nid": "0xE2D56B2D",
+          "stub_address": "0x08C19B64"
+        }
+      ]
+    },
+    {
+      "library": "sceAtrac3plus",
+      "version": "0x0011",
+      "attribute": "0x0009",
+      "entry_bytes": 20,
+      "stub_count": 13,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x0FAE370E",
+          "stub_address": "0x08C19A94"
+        },
+        {
+          "nid": "0x132F1ECA",
+          "stub_address": "0x08C19A9C"
+        },
+        {
+          "nid": "0x5D268707",
+          "stub_address": "0x08C19AA4"
+        },
+        {
+          "nid": "0x61EB33F5",
+          "stub_address": "0x08C19AAC"
+        },
+        {
+          "nid": "0x6A8C3CD5",
+          "stub_address": "0x08C19AB4"
+        },
+        {
+          "nid": "0x7A20E7AF",
+          "stub_address": "0x08C19ABC"
+        },
+        {
+          "nid": "0x7DB31251",
+          "stub_address": "0x08C19AC4"
+        },
+        {
+          "nid": "0x868120B5",
+          "stub_address": "0x08C19ACC"
+        },
+        {
+          "nid": "0x9AE849A7",
+          "stub_address": "0x08C19AD4"
+        },
+        {
+          "nid": "0xA2BBA8BE",
+          "stub_address": "0x08C19ADC"
+        },
+        {
+          "nid": "0xA554A158",
+          "stub_address": "0x08C19AE4"
+        },
+        {
+          "nid": "0xD6A5F2F7",
+          "stub_address": "0x08C19AEC"
+        },
+        {
+          "nid": "0xE88F759B",
+          "stub_address": "0x08C19AF4"
+        }
+      ]
+    },
+    {
+      "library": "sceMpeg",
+      "version": "0x0011",
+      "attribute": "0x0009",
+      "entry_bytes": 20,
+      "stub_count": 25,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x0E3C2E9D",
+          "stub_address": "0x08C199CC"
+        },
+        {
+          "nid": "0x13407F13",
+          "stub_address": "0x08C199D4"
+        },
+        {
+          "nid": "0x167AFD9E",
+          "stub_address": "0x08C199DC"
+        },
+        {
+          "nid": "0x21FF80E4",
+          "stub_address": "0x08C199E4"
+        },
+        {
+          "nid": "0x37295ED8",
+          "stub_address": "0x08C199EC"
+        },
+        {
+          "nid": "0x42560F23",
+          "stub_address": "0x08C199F4"
+        },
+        {
+          "nid": "0x4571CC64",
+          "stub_address": "0x08C199FC"
+        },
+        {
+          "nid": "0x591A4AA2",
+          "stub_address": "0x08C19A04"
+        },
+        {
+          "nid": "0x606A4649",
+          "stub_address": "0x08C19A0C"
+        },
+        {
+          "nid": "0x682A619B",
+          "stub_address": "0x08C19A14"
+        },
+        {
+          "nid": "0x707B7629",
+          "stub_address": "0x08C19A1C"
+        },
+        {
+          "nid": "0x800C44DF",
+          "stub_address": "0x08C19A24"
+        },
+        {
+          "nid": "0x874624D6",
+          "stub_address": "0x08C19A2C"
+        },
+        {
+          "nid": "0x8C1E027D",
+          "stub_address": "0x08C19A34"
+        },
+        {
+          "nid": "0xA11C7026",
+          "stub_address": "0x08C19A3C"
+        },
+        {
+          "nid": "0xA780CF7E",
+          "stub_address": "0x08C19A44"
+        },
+        {
+          "nid": "0xB240A59E",
+          "stub_address": "0x08C19A4C"
+        },
+        {
+          "nid": "0xB5F6DC87",
+          "stub_address": "0x08C19A54"
+        },
+        {
+          "nid": "0xC132E22F",
+          "stub_address": "0x08C19A5C"
+        },
+        {
+          "nid": "0xCEB870B1",
+          "stub_address": "0x08C19A64"
+        },
+        {
+          "nid": "0xD7A29F46",
+          "stub_address": "0x08C19A6C"
+        },
+        {
+          "nid": "0xD8C5F121",
+          "stub_address": "0x08C19A74"
+        },
+        {
+          "nid": "0xE1CE83A7",
+          "stub_address": "0x08C19A7C"
+        },
+        {
+          "nid": "0xF8DCB679",
+          "stub_address": "0x08C19A84"
+        },
+        {
+          "nid": "0xFE246728",
+          "stub_address": "0x08C19A8C"
+        }
+      ]
+    },
+    {
+      "library": "sceNetAdhocctl",
+      "version": "0x0011",
+      "attribute": "0x0009",
+      "entry_bytes": 20,
+      "stub_count": 4,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x20B317A0",
+          "stub_address": "0x08C199AC"
+        },
+        {
+          "nid": "0x34401D65",
+          "stub_address": "0x08C199B4"
+        },
+        {
+          "nid": "0x6402490B",
+          "stub_address": "0x08C199BC"
+        },
+        {
+          "nid": "0x75ECD386",
+          "stub_address": "0x08C199C4"
+        }
+      ]
+    },
+    {
+      "library": "scePower",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 5,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x04B7766E",
+          "stub_address": "0x08C19984"
+        },
+        {
+          "nid": "0x34F9C463",
+          "stub_address": "0x08C1998C"
+        },
+        {
+          "nid": "0x469989AD",
+          "stub_address": "0x08C19994"
+        },
+        {
+          "nid": "0xBD681969",
+          "stub_address": "0x08C1999C"
+        },
+        {
+          "nid": "0xFDB5BFE9",
+          "stub_address": "0x08C199A4"
+        }
+      ]
+    },
+    {
+      "library": "IoFileMgrForUser",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 24,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x06A70004",
+          "stub_address": "0x08C198C4"
+        },
+        {
+          "nid": "0x42EC03AC",
+          "stub_address": "0x08C198CC"
+        },
+        {
+          "nid": "0x54F5FB11",
+          "stub_address": "0x08C198D4"
+        },
+        {
+          "nid": "0x55F4717D",
+          "stub_address": "0x08C198DC"
+        },
+        {
+          "nid": "0x63632449",
+          "stub_address": "0x08C198E4"
+        },
+        {
+          "nid": "0x6A638D83",
+          "stub_address": "0x08C198EC"
+        },
+        {
+          "nid": "0x71B19E77",
+          "stub_address": "0x08C198F4"
+        },
+        {
+          "nid": "0x779103A0",
+          "stub_address": "0x08C198FC"
+        },
+        {
+          "nid": "0x810C4BC3",
+          "stub_address": "0x08C19904"
+        },
+        {
+          "nid": "0x89AA9906",
+          "stub_address": "0x08C1990C"
+        },
+        {
+          "nid": "0xA0B5A7C2",
+          "stub_address": "0x08C19914"
+        },
+        {
+          "nid": "0xACE946E8",
+          "stub_address": "0x08C1991C"
+        },
+        {
+          "nid": "0xB29DDF9C",
+          "stub_address": "0x08C19924"
+        },
+        {
+          "nid": "0xB8A740F4",
+          "stub_address": "0x08C1992C"
+        },
+        {
+          "nid": "0xE23EEC33",
+          "stub_address": "0x08C19934"
+        },
+        {
+          "nid": "0xE3EB004C",
+          "stub_address": "0x08C1993C"
+        },
+        {
+          "nid": "0xEB092469",
+          "stub_address": "0x08C19944"
+        },
+        {
+          "nid": "0xF27A9C51",
+          "stub_address": "0x08C1994C"
+        },
+        {
+          "nid": "0xFF5940B6",
+          "stub_address": "0x08C19954"
+        },
+        {
+          "nid": "0x109F50BC",
+          "stub_address": "0x08C1995C"
+        },
+        {
+          "nid": "0x1117C65F",
+          "stub_address": "0x08C19964"
+        },
+        {
+          "nid": "0x27EB27B8",
+          "stub_address": "0x08C1996C"
+        },
+        {
+          "nid": "0x3251EA56",
+          "stub_address": "0x08C19974"
+        },
+        {
+          "nid": "0x35DBD746",
+          "stub_address": "0x08C1997C"
+        }
+      ]
+    },
+    {
+      "library": "Kernel_Library",
+      "version": "0x0011",
+      "attribute": "0x0001",
+      "entry_bytes": 20,
+      "stub_count": 7,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x092968F4",
+          "stub_address": "0x08C1988C"
+        },
+        {
+          "nid": "0xA089ECA4",
+          "stub_address": "0x08C19894"
+        },
+        {
+          "nid": "0x15B6446B",
+          "stub_address": "0x08C1989C"
+        },
+        {
+          "nid": "0x1839852A",
+          "stub_address": "0x08C198A4"
+        },
+        {
+          "nid": "0x1FC64E09",
+          "stub_address": "0x08C198AC"
+        },
+        {
+          "nid": "0x293B45B8",
+          "stub_address": "0x08C198B4"
+        },
+        {
+          "nid": "0x5F10D406",
+          "stub_address": "0x08C198BC"
+        }
+      ]
+    },
+    {
+      "library": "LoadExecForUser",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 2,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x05572A5F",
+          "stub_address": "0x08C1987C"
+        },
+        {
+          "nid": "0x4AC57943",
+          "stub_address": "0x08C19884"
+        }
+      ]
+    },
+    {
+      "library": "ModuleMgrForUser",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 7,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x2E0911AA",
+          "stub_address": "0x08C19844"
+        },
+        {
+          "nid": "0xD1FF982A",
+          "stub_address": "0x08C1984C"
+        },
+        {
+          "nid": "0xD8B73127",
+          "stub_address": "0x08C19854"
+        },
+        {
+          "nid": "0xF0A26395",
+          "stub_address": "0x08C1985C"
+        },
+        {
+          "nid": "0x50F0C1EC",
+          "stub_address": "0x08C19864"
+        },
+        {
+          "nid": "0x8F2DF740",
+          "stub_address": "0x08C1986C"
+        },
+        {
+          "nid": "0x977DE386",
+          "stub_address": "0x08C19874"
+        }
+      ]
+    },
+    {
+      "library": "StdioForUser",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 3,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x172D316E",
+          "stub_address": "0x08C1982C"
+        },
+        {
+          "nid": "0xA6BAB2E9",
+          "stub_address": "0x08C19834"
+        },
+        {
+          "nid": "0xF78BA90A",
+          "stub_address": "0x08C1983C"
+        }
+      ]
+    },
+    {
+      "library": "SysMemUserForUser",
+      "version": "0x0011",
+      "attribute": "0x4000",
+      "entry_bytes": 20,
+      "stub_count": 6,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x13A5ABEF",
+          "stub_address": "0x08C197FC"
+        },
+        {
+          "nid": "0xF77D77CB",
+          "stub_address": "0x08C19804"
+        },
+        {
+          "nid": "0x1B4217BC",
+          "stub_address": "0x08C1980C"
+        },
+        {
+          "nid": "0x237DBD4F",
+          "stub_address": "0x08C19814"
+        },
+        {
+          "nid": "0x9D9A5BA1",
+          "stub_address": "0x08C1981C"
+        },
+        {
+          "nid": "0xB6D61D02",
+          "stub_address": "0x08C19824"
+        }
+      ]
+    },
+    {
+      "library": "ThreadManForUser",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 37,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0xC07BB470",
+          "stub_address": "0x08C196D4"
+        },
+        {
+          "nid": "0xCEADEB47",
+          "stub_address": "0x08C196DC"
+        },
+        {
+          "nid": "0xD59EAD2F",
+          "stub_address": "0x08C196E4"
+        },
+        {
+          "nid": "0xD6DA4BA1",
+          "stub_address": "0x08C196EC"
+        },
+        {
+          "nid": "0xD979E9BF",
+          "stub_address": "0x08C196F4"
+        },
+        {
+          "nid": "0x1FB15A32",
+          "stub_address": "0x08C196FC"
+        },
+        {
+          "nid": "0xE81CAF8F",
+          "stub_address": "0x08C19704"
+        },
+        {
+          "nid": "0xED1410E0",
+          "stub_address": "0x08C1970C"
+        },
+        {
+          "nid": "0xEDBA5844",
+          "stub_address": "0x08C19714"
+        },
+        {
+          "nid": "0xEF9E4C70",
+          "stub_address": "0x08C1971C"
+        },
+        {
+          "nid": "0xF475845D",
+          "stub_address": "0x08C19724"
+        },
+        {
+          "nid": "0x278C0DF5",
+          "stub_address": "0x08C1972C"
+        },
+        {
+          "nid": "0x28B6489C",
+          "stub_address": "0x08C19734"
+        },
+        {
+          "nid": "0x349D6D6C",
+          "stub_address": "0x08C1973C"
+        },
+        {
+          "nid": "0x369ED59D",
+          "stub_address": "0x08C19744"
+        },
+        {
+          "nid": "0x3F53E640",
+          "stub_address": "0x08C1974C"
+        },
+        {
+          "nid": "0x402FCF22",
+          "stub_address": "0x08C19754"
+        },
+        {
+          "nid": "0x446D8DE6",
+          "stub_address": "0x08C1975C"
+        },
+        {
+          "nid": "0x4E3A1105",
+          "stub_address": "0x08C19764"
+        },
+        {
+          "nid": "0x55C20A00",
+          "stub_address": "0x08C1976C"
+        },
+        {
+          "nid": "0x60107536",
+          "stub_address": "0x08C19774"
+        },
+        {
+          "nid": "0x68DA9E36",
+          "stub_address": "0x08C1977C"
+        },
+        {
+          "nid": "0x6D212BAC",
+          "stub_address": "0x08C19784"
+        },
+        {
+          "nid": "0x809CE29B",
+          "stub_address": "0x08C1978C"
+        },
+        {
+          "nid": "0x82826F70",
+          "stub_address": "0x08C19794"
+        },
+        {
+          "nid": "0x82BC5777",
+          "stub_address": "0x08C1979C"
+        },
+        {
+          "nid": "0x8FFDF9A2",
+          "stub_address": "0x08C197A4"
+        },
+        {
+          "nid": "0x9ACE131E",
+          "stub_address": "0x08C197AC"
+        },
+        {
+          "nid": "0x9FA03CD3",
+          "stub_address": "0x08C197B4"
+        },
+        {
+          "nid": "0xAA73C935",
+          "stub_address": "0x08C197BC"
+        },
+        {
+          "nid": "0x19CFF145",
+          "stub_address": "0x08C197C4"
+        },
+        {
+          "nid": "0x812346E4",
+          "stub_address": "0x08C197CC"
+        },
+        {
+          "nid": "0x6652B8CA",
+          "stub_address": "0x08C197D4"
+        },
+        {
+          "nid": "0x71BC9871",
+          "stub_address": "0x08C197DC"
+        },
+        {
+          "nid": "0x7E65B999",
+          "stub_address": "0x08C197E4"
+        },
+        {
+          "nid": "0x17C1684E",
+          "stub_address": "0x08C197EC"
+        },
+        {
+          "nid": "0x840E8133",
+          "stub_address": "0x08C197F4"
+        }
+      ]
+    },
+    {
+      "library": "UtilsForUser",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 8,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x71EC4271",
+          "stub_address": "0x08C19694"
+        },
+        {
+          "nid": "0x79D1C3FA",
+          "stub_address": "0x08C1969C"
+        },
+        {
+          "nid": "0x91E4F6A7",
+          "stub_address": "0x08C196A4"
+        },
+        {
+          "nid": "0xB435DEC5",
+          "stub_address": "0x08C196AC"
+        },
+        {
+          "nid": "0xBFA98062",
+          "stub_address": "0x08C196B4"
+        },
+        {
+          "nid": "0x27CC57F0",
+          "stub_address": "0x08C196BC"
+        },
+        {
+          "nid": "0x34B9FA9E",
+          "stub_address": "0x08C196C4"
+        },
+        {
+          "nid": "0x3EE30821",
+          "stub_address": "0x08C196CC"
+        }
+      ]
+    },
+    {
+      "library": "sceSuspendForUser",
+      "version": "0x0011",
+      "attribute": "0x4000",
+      "entry_bytes": 20,
+      "stub_count": 6,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x090CCB3F",
+          "stub_address": "0x08C19664"
+        },
+        {
+          "nid": "0x3AEE7261",
+          "stub_address": "0x08C1966C"
+        },
+        {
+          "nid": "0x3E0271D3",
+          "stub_address": "0x08C19674"
+        },
+        {
+          "nid": "0xA14F40B2",
+          "stub_address": "0x08C1967C"
+        },
+        {
+          "nid": "0xA569E425",
+          "stub_address": "0x08C19684"
+        },
+        {
+          "nid": "0xEADB1BD7",
+          "stub_address": "0x08C1968C"
+        }
+      ]
+    },
+    {
+      "library": "sceImpose",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 1,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x36AA6E91",
+          "stub_address": "0x08C1965C"
+        }
+      ]
+    },
+    {
+      "library": "sceOpenPSID",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 1,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0xC69BEBCE",
+          "stub_address": "0x08C19654"
+        }
+      ]
+    },
+    {
+      "library": "sceNetApctl",
+      "version": "0x0011",
+      "attribute": "0x0009",
+      "entry_bytes": 20,
+      "stub_count": 6,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x24FE91A1",
+          "stub_address": "0x08C19624"
+        },
+        {
+          "nid": "0x5963991B",
+          "stub_address": "0x08C1962C"
+        },
+        {
+          "nid": "0x5DEAC81B",
+          "stub_address": "0x08C19634"
+        },
+        {
+          "nid": "0x8ABADD51",
+          "stub_address": "0x08C1963C"
+        },
+        {
+          "nid": "0xB3EDD0EC",
+          "stub_address": "0x08C19644"
+        },
+        {
+          "nid": "0xE2F91F9B",
+          "stub_address": "0x08C1964C"
+        }
+      ]
+    },
+    {
+      "library": "sceCtrl",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 2,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x1F4011E6",
+          "stub_address": "0x08C19614"
+        },
+        {
+          "nid": "0x1F803938",
+          "stub_address": "0x08C1961C"
+        }
+      ]
+    },
+    {
+      "library": "sceDisplay",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 6,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x0E20F177",
+          "stub_address": "0x08C195E4"
+        },
+        {
+          "nid": "0x289D82FE",
+          "stub_address": "0x08C195EC"
+        },
+        {
+          "nid": "0x36CDFADE",
+          "stub_address": "0x08C195F4"
+        },
+        {
+          "nid": "0x46F186C3",
+          "stub_address": "0x08C195FC"
+        },
+        {
+          "nid": "0x984C27E7",
+          "stub_address": "0x08C19604"
+        },
+        {
+          "nid": "0xEEDA2E54",
+          "stub_address": "0x08C1960C"
+        }
+      ]
+    },
+    {
+      "library": "sceGe_user",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 11,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x03444EB4",
+          "stub_address": "0x08C1958C"
+        },
+        {
+          "nid": "0x05DB22CE",
+          "stub_address": "0x08C19594"
+        },
+        {
+          "nid": "0x1C0D95A6",
+          "stub_address": "0x08C1959C"
+        },
+        {
+          "nid": "0x1F6752AD",
+          "stub_address": "0x08C195A4"
+        },
+        {
+          "nid": "0x4C06E472",
+          "stub_address": "0x08C195AC"
+        },
+        {
+          "nid": "0xA4FC06A4",
+          "stub_address": "0x08C195B4"
+        },
+        {
+          "nid": "0xAB49E76A",
+          "stub_address": "0x08C195BC"
+        },
+        {
+          "nid": "0xB287BD61",
+          "stub_address": "0x08C195C4"
+        },
+        {
+          "nid": "0xB448EC0D",
+          "stub_address": "0x08C195CC"
+        },
+        {
+          "nid": "0xE0D68148",
+          "stub_address": "0x08C195D4"
+        },
+        {
+          "nid": "0xE47E40E4",
+          "stub_address": "0x08C195DC"
+        }
+      ]
+    },
+    {
+      "library": "sceWlanDrv",
+      "version": "0x0011",
+      "attribute": "0x4001",
+      "entry_bytes": 20,
+      "stub_count": 1,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x0C622081",
+          "stub_address": "0x08C19584"
+        }
+      ]
+    },
+    {
+      "library": "sceNet",
+      "version": "0x0011",
+      "attribute": "0x0009",
+      "entry_bytes": 20,
+      "stub_count": 2,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x281928A9",
+          "stub_address": "0x08C19574"
+        },
+        {
+          "nid": "0x39AF39A6",
+          "stub_address": "0x08C1957C"
+        }
+      ]
+    },
+    {
+      "library": "sceHttp",
+      "version": "0x0011",
+      "attribute": "0x0009",
+      "entry_bytes": 20,
+      "stub_count": 20,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x0282A3BD",
+          "stub_address": "0x08C194D4"
+        },
+        {
+          "nid": "0x03D9526F",
+          "stub_address": "0x08C194DC"
+        },
+        {
+          "nid": "0x1F0FC3E3",
+          "stub_address": "0x08C194E4"
+        },
+        {
+          "nid": "0x3EABA285",
+          "stub_address": "0x08C194EC"
+        },
+        {
+          "nid": "0x47940436",
+          "stub_address": "0x08C194F4"
+        },
+        {
+          "nid": "0x4CC7D78F",
+          "stub_address": "0x08C194FC"
+        },
+        {
+          "nid": "0x5152773B",
+          "stub_address": "0x08C19504"
+        },
+        {
+          "nid": "0x8ACD1F73",
+          "stub_address": "0x08C1950C"
+        },
+        {
+          "nid": "0x9988172D",
+          "stub_address": "0x08C19514"
+        },
+        {
+          "nid": "0x9B1F1F36",
+          "stub_address": "0x08C1951C"
+        },
+        {
+          "nid": "0xA5512E01",
+          "stub_address": "0x08C19524"
+        },
+        {
+          "nid": "0xAB1ABE07",
+          "stub_address": "0x08C1952C"
+        },
+        {
+          "nid": "0xB509B09E",
+          "stub_address": "0x08C19534"
+        },
+        {
+          "nid": "0xBB70706F",
+          "stub_address": "0x08C1953C"
+        },
+        {
+          "nid": "0xCDF8ECB9",
+          "stub_address": "0x08C19544"
+        },
+        {
+          "nid": "0xD1C8945E",
+          "stub_address": "0x08C1954C"
+        },
+        {
+          "nid": "0xDB266CCF",
+          "stub_address": "0x08C19554"
+        },
+        {
+          "nid": "0xEDEEB999",
+          "stub_address": "0x08C1955C"
+        },
+        {
+          "nid": "0xF49934F6",
+          "stub_address": "0x08C19564"
+        },
+        {
+          "nid": "0xFCF8C055",
+          "stub_address": "0x08C1956C"
+        }
+      ]
+    },
+    {
+      "library": "InterruptManager",
+      "version": "0x0011",
+      "attribute": "0x4000",
+      "entry_bytes": 20,
+      "stub_count": 3,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0xCA04A2B9",
+          "stub_address": "0x08C194BC"
+        },
+        {
+          "nid": "0xD61E6961",
+          "stub_address": "0x08C194C4"
+        },
+        {
+          "nid": "0xFB8E22EC",
+          "stub_address": "0x08C194CC"
+        }
+      ]
+    },
+    {
+      "library": "sceNetInet",
+      "version": "0x0011",
+      "attribute": "0x0009",
+      "entry_bytes": 20,
+      "stub_count": 2,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x17943399",
+          "stub_address": "0x08C194AC"
+        },
+        {
+          "nid": "0xA9ED66B9",
+          "stub_address": "0x08C194B4"
+        }
+      ]
+    },
+    {
+      "library": "sceNetResolver",
+      "version": "0x0011",
+      "attribute": "0x0009",
+      "entry_bytes": 20,
+      "stub_count": 2,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0x6138194A",
+          "stub_address": "0x08C1949C"
+        },
+        {
+          "nid": "0xF3370E61",
+          "stub_address": "0x08C194A4"
+        }
+      ]
+    },
+    {
+      "library": "sceParseHttp",
+      "version": "0x0011",
+      "attribute": "0x0009",
+      "entry_bytes": 20,
+      "stub_count": 1,
+      "vstub_count": 0,
+      "imports": [
+        {
+          "nid": "0xAD7BFDEF",
+          "stub_address": "0x08C19494"
+        }
+      ]
+    }
+  ]
+}

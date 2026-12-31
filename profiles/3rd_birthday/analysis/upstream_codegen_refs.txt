@@ -1,0 +1,40 @@
+=== Upstream PSPRecomp local_pc / entry_id / invoke_chained_direct emitter lines ===
+src/runtime.cpp:15: // See Runtime::invoke_chained_direct(). Diagnostics deliberately make this
+src/runtime.cpp:438: const bool chainable = registered.starts_with("recomp_unit_");
+tools/codegen_main.cpp:830: name << "recomp_unit_" << std::setfill('0') << std::setw(4) << unit;
+tools/codegen_main.cpp:840: const std::map<std::uint32_t, std::uint16_t> *direct_entry_ids) {
+tools/codegen_main.cpp:841: if (direct_entry_ids != nullptr) {
+tools/codegen_main.cpp:842: const auto found = direct_entry_ids->find(target);
+tools/codegen_main.cpp:843: if (found != direct_entry_ids->end() && found->second != 0u) {
+tools/codegen_main.cpp:844: return "rt.invoke_chained_direct<&" + generated_unit_cpp_entry_name(unit) + ", " +
+tools/codegen_main.cpp:849: return "rt.invoke_chained_direct<&" + generated_unit_cpp_name(unit) + ", " +
+tools/codegen_main.cpp:857: const std::map<std::uint32_t, std::uint16_t> *direct_entry_ids = nullptr,
+tools/codegen_main.cpp:881: body << indent << "(void)" << direct_unit_chain_expression(unit, target, direct_entry_ids)
+tools/codegen_main.cpp:897: const std::map<std::uint32_t, std::uint16_t> *direct_entry_ids{};
+tools/codegen_main.cpp:936: body << "void " << cpp_name << "_entry(Runtime &rt, AllegrexContext &ctx, std::uint16_t direct_entry_id, GuestMemory::AotFastView &aot_mem) {\n"
+tools/codegen_main.cpp:939: << "    std::uint32_t local_pc = ctx.pc;\n"
+tools/codegen_main.cpp:940: << "    std::uint32_t entry_id = direct_entry_id;\n"
+tools/codegen_main.cpp:943: << "    if (entry_id == 0u) {\n"
+tools/codegen_main.cpp:944: << "        const std::uint32_t entry_delta = local_pc - " << psprecomp::hex32(dense_base) << "u;\n"
+tools/codegen_main.cpp:945: << "        entry_id = (entry_delta < " << dense_span
+tools/codegen_main.cpp:948: << "    switch (entry_id) {\n";
+tools/codegen_main.cpp:955: // Local transfers advance local_pc without touching AllegrexContext.
+tools/codegen_main.cpp:962: << "        else ctx.pc = local_pc;\n"
+tools/codegen_main.cpp:967: body << "void " << cpp_name << "_entry(Runtime &rt, AllegrexContext &ctx, std::uint16_t direct_entry_id, GuestMemory::AotFastView &aot_mem) {\n"
+tools/codegen_main.cpp:968: << "    (void)direct_entry_id;\n"
+tools/codegen_main.cpp:979: // Local transfers advance local_pc without touching AllegrexContext.
+tools/codegen_main.cpp:986: << "        else ctx.pc = local_pc;\n"
+tools/codegen_main.cpp:1022: emit_target(body, target, function.entry_labels, "        ", function.executable_base, function.unit_span_bytes, function.direct_entry_ids, function.import_stubs);
+tools/codegen_main.cpp:1024: emit_target(body, fallthrough, function.entry_labels, "    ", function.executable_base, function.unit_span_bytes, function.direct_entry_ids, function.import_stubs);
+tools/codegen_main.cpp:1029: emit_target(body, target, function.entry_labels, "          ", function.executable_base, function.unit_span_bytes, function.direct_entry_ids, function.import_stubs);
+tools/codegen_main.cpp:1031: emit_target(body, fallthrough, function.entry_labels, "      ", function.executable_base, function.unit_span_bytes, function.direct_entry_ids, function.import_stubs);
+tools/codegen_main.cpp:1042: emit_target(body, target, function.entry_labels, "    ", function.executable_base, function.unit_span_bytes, function.direct_entry_ids, function.import_stubs);
+tools/codegen_main.cpp:1072: body << direct_unit_chain_expression(target_unit, target, function.direct_entry_ids);
+tools/codegen_main.cpp:1079: body << "    (void)" << direct_unit_chain_expression(target_unit, target, function.direct_entry_ids) << ";\n";
+tools/codegen_main.cpp:1110: body << "    local_pc = jump_target;\n"
+tools/codegen_main.cpp:1111: << "    if (++local_transfers < 2048u) { entry_id = 0u; goto LOCAL_DISPATCH; }\n"
+tools/codegen_main.cpp:1492: std::map<std::uint32_t, std::uint16_t> direct_entry_ids;
+tools/codegen_main.cpp:1495: for (const auto label : unit.entries) direct_entry_ids[label] = id++;
+tools/codegen_main.cpp:1524: "recomp_unit_" + suffix_text,
+tools/codegen_main.cpp:1530: &direct_entry_ids,
+include/psprecomp/runtime.hpp:153: [[nodiscard]] PSPRECOMP_RUNTIME_FORCEINLINE bool invoke_chained_direct(

@@ -1,0 +1,8 @@
+Automatic global codegen completed
+  function seeds:    26204
+  emitted code PCs:  948368
+  registered blocks: 182636
+  source units:      35
+  rewritten units:   35
+  import wrappers:   0
+  output:            /home/runner/work/Free-Fire-Ob47/Free-Fire-Ob47/app/src/main/cpp/generated

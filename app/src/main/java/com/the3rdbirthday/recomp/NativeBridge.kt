@@ -1,11 +1,14 @@
 package com.the3rdbirthday.recomp
 
+import android.content.res.AssetManager
+
 object NativeBridge {
     init {
         System.loadLibrary("3rdbirthday")
     }
 
     external fun nativeInit(appFilesDir: String)
+    external fun nativeSetAssetManager(assetManager: AssetManager)
     external fun nativeSetIsoFd(fd: Int, displayName: String): Boolean
     external fun nativeGetIsoSummary(): String
     external fun nativeStartGame(): Boolean
@@ -20,4 +23,5 @@ object NativeBridge {
     external fun nativeResume()
     external fun nativeDestroy()
     external fun nativeGetStatus(): String
+    external fun nativeGetDiagnostics(): String
 }

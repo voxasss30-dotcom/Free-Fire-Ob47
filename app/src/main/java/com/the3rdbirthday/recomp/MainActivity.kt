@@ -53,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swHaptic: Switch
     private lateinit var swAudio: Switch
     private lateinit var tvSavePath: TextView
+    private lateinit var tvBootDiagnostics: TextView
 
     private var gameSurfaceView: GameSurfaceView? = null
     private var isoReady = false
@@ -61,12 +62,20 @@ class MainActivity : AppCompatActivity() {
     private val fpsHandler = Handler(Looper.getMainLooper())
     private val fpsRunnable = object : Runnable {
         override fun run() {
-            if (gameContainer.visibility == View.VISIBLE && settings.showFps) {
-                val fps = NativeBridge.nativeGetCurrentFps()
-                tvFpsBadge.visibility = View.VISIBLE
-                tvFpsBadge.text = "${fps.roundToInt()} FPS"
+            if (gameContainer.visibility == View.VISIBLE) {
+                if (settings.showFps) {
+                    val fps = NativeBridge.nativeGetCurrentFps()
+                    tvFpsBadge.visibility = View.VISIBLE
+                    tvFpsBadge.text = "${fps.roundToInt()} FPS"
+                } else {
+                    tvFpsBadge.visibility = View.GONE
+                }
+                tvHudStatus.text = NativeBridge.nativeGetStatus()
             } else {
                 tvFpsBadge.visibility = View.GONE
+            }
+            if (settingsOverlay.visibility == View.VISIBLE) {
+                tvBootDiagnostics.text = NativeBridge.nativeGetDiagnostics()
             }
             fpsHandler.postDelayed(this, 500L)
         }
@@ -118,6 +127,7 @@ class MainActivity : AppCompatActivity() {
 
         bindViews()
         NativeBridge.nativeInit(filesDir.absolutePath)
+        NativeBridge.nativeSetAssetManager(assets)
         NativeBridge.nativeSetSaveDataPath(getDefaultSaveRoot())
 
         // Restore custom virtual button positions & visual settings
@@ -184,6 +194,7 @@ class MainActivity : AppCompatActivity() {
         swHaptic = findViewById(R.id.sw_haptic)
         swAudio = findViewById(R.id.sw_audio)
         tvSavePath = findViewById(R.id.tv_save_path)
+        tvBootDiagnostics = findViewById(R.id.tv_boot_diagnostics)
     }
 
     private fun populateSettingsUi() {
@@ -316,6 +327,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openSettingsOverlay() {
         populateSettingsUi()
+        tvBootDiagnostics.text = NativeBridge.nativeGetDiagnostics()
         settingsOverlay.visibility = View.VISIBLE
         NativeBridge.nativePause()
     }

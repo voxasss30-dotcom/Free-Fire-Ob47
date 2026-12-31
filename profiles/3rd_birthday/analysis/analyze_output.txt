@@ -1,0 +1,11 @@
+Analyzed /home/runner/work/Free-Fire-Ob47/Free-Fire-Ob47/work/extracted/GAME_DECRYPTED.ELF
+  runtime entry:       0x08AF9774
+  relocations:         140186 (invalid 0, unsupported 0)
+  module:              <not found>
+  imports:             0
+  automatic functions: 26204
+  unique code labels:  948368
+  unique block entries:182614
+  blocks with overlap: 238513
+  indirect call sites: 5079
+Wrote psp_report.json
