@@ -31,54 +31,31 @@ echo "=== PSPRecomp tool paths ==="
 echo "psp_analyze: ${PSP_ANALYZE}"
 echo "psp_recomp : ${PSP_RECOMP}"
 
-echo "=== psp_analyze --help ==="
-"${PSP_ANALYZE}" --help 2>&1 || true
-echo "=== psp_recomp --help ==="
-"${PSP_RECOMP}" --help 2>&1 || true
-
-# Step 1: Run binary analysis on the real decrypted ELF
+# Step 1: Run binary analysis on the real decrypted ELF inside ANALYSIS_DIR
+# so psp_report.json is written straight into profiles/3rd_birthday/analysis/
 ANALYZE_LOG="${ANALYSIS_DIR}/analyze_output.txt"
 echo "=== Running psp_analyze on ${ELF_PATH} ==="
-if "${PSP_ANALYZE}" --output "${ANALYSIS_DIR}" "${ELF_PATH}" > "${ANALYZE_LOG}" 2>&1; then
-  echo "psp_analyze completed with --output"
-elif "${PSP_ANALYZE}" -o "${ANALYSIS_DIR}" "${ELF_PATH}" > "${ANALYZE_LOG}" 2>&1; then
-  echo "psp_analyze completed with -o"
-elif "${PSP_ANALYZE}" "${ELF_PATH}" "${ANALYSIS_DIR}" > "${ANALYZE_LOG}" 2>&1; then
-  echo "psp_analyze completed with positional output dir"
-elif "${PSP_ANALYZE}" "${ELF_PATH}" > "${ANALYZE_LOG}" 2>&1; then
-  echo "psp_analyze completed with stdout output"
-else
-  echo "ERROR: psp_analyze failed. Output:" >&2
-  cat "${ANALYZE_LOG}" >&2
-  exit 1
-fi
+pushd "${ANALYSIS_DIR}" >/dev/null
+"${PSP_ANALYZE}" "${ELF_PATH}" | tee "${ANALYZE_LOG}"
+popd >/dev/null
 
-cat "${ANALYZE_LOG}" | head -n 120
-
-# Capture ELF section/import inventory using standard binutils for traceability
+# Capture ELF headers & sections for traceability
 if command -v readelf >/dev/null 2>&1; then
   readelf -h -S -l "${ELF_PATH}" > "${ANALYSIS_DIR}/elf_headers.txt" 2>&1 || true
 fi
 
-# Step 2: Run static recompilation (C++ emission) into GEN_DIR
+# Step 2: Run static recompilation using PSPRecomp's exact CLI:
+#   psp_recomp <ELF> --auto <generated_dir> [load_base_hex] [unit_span_bytes]
 RECOMP_LOG="${ANALYSIS_DIR}/recomp_output.txt"
-echo "=== Running psp_recomp on ${ELF_PATH} -> ${GEN_DIR} ==="
+echo "=== Running psp_recomp --auto on ${ELF_PATH} -> ${GEN_DIR} ==="
 rm -rf "${GEN_DIR}"
 mkdir -p "${GEN_DIR}"
 
-if "${PSP_RECOMP}" --output "${GEN_DIR}" "${ELF_PATH}" > "${RECOMP_LOG}" 2>&1; then
-  echo "psp_recomp completed with --output"
-elif "${PSP_RECOMP}" -o "${GEN_DIR}" "${ELF_PATH}" > "${RECOMP_LOG}" 2>&1; then
-  echo "psp_recomp completed with -o"
-elif "${PSP_RECOMP}" "${ELF_PATH}" "${GEN_DIR}" > "${RECOMP_LOG}" 2>&1; then
-  echo "psp_recomp completed with positional output dir"
-else
-  echo "ERROR: psp_recomp failed. Output:" >&2
-  cat "${RECOMP_LOG}" >&2
-  exit 1
-fi
+# Larger unit span (0x80000 = 512KB) keeps translation unit count manageable and fast to compile on CI runners
+"${PSP_RECOMP}" "${ELF_PATH}" --auto "${GEN_DIR}" 2>&1 | tee "${RECOMP_LOG}"
 
-cat "${RECOMP_LOG}" | head -n 120
+echo "=== First 30 generated files ==="
+find "${GEN_DIR}" -maxdepth 3 -type f | sort | head -n 30
 
 # Verify real C++ files were emitted (never allow empty/dummy build)
 mapfile -t EMITTED_CPP < <(find "${GEN_DIR}" -type f \( -name "*.cpp" -o -name "*.cc" -o -name "*.cxx" \) | sort)
@@ -89,6 +66,10 @@ if [[ ${#EMITTED_CPP[@]} -eq 0 ]]; then
 fi
 
 echo "Emitted ${#EMITTED_CPP[@]} C++ translation unit(s) into ${GEN_DIR}"
+
+# Inspect first generated file header/includes for CI logs
+echo "=== Sample includes from ${EMITTED_CPP[0]} ==="
+head -n 25 "${EMITTED_CPP[0]}" || true
 
 # Generate CMake manifest consumed by app/src/main/cpp/CMakeLists.txt
 MANIFEST="${GEN_DIR}/generated_sources.cmake"

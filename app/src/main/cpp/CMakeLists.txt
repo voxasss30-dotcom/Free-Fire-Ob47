@@ -5,10 +5,10 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Optional path passed by GitHub Actions (-DPSPRECOMP_DIR=...) pointing to cloned PSPRecomp
+# Path passed by GitHub Actions (-DPSPRECOMP_DIR=...) pointing to cloned PSPRecomp repo root
 set(PSPRECOMP_DIR "" CACHE PATH "Path to PSPRecomp repository root")
 
-# Generated C++ sources emitted by psp_recomp from the real decrypted BOOT.BIN/EBOOT.BIN
+# Generated C++ sources emitted by psp_recomp --auto from the real decrypted EBOOT.BIN
 set(PSPRECOMP_HAS_GENERATED_GAME_CODE OFF)
 set(PSPRECOMP_GENERATED_SOURCES "")
 set(GENERATED_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/generated/generated_sources.cmake")
@@ -19,6 +19,57 @@ else()
     message(WARNING "No generated_sources.cmake found yet. Run scripts/run_psprecomp.sh with a decrypted BOOT.BIN/EBOOT.BIN.")
 endif()
 
+# Build portable psprecomp_core for Android ARM64 when PSPRECOMP_DIR is provided
+set(PSPRECOMP_CORE_TARGET "")
+if(PSPRECOMP_DIR AND EXISTS "${PSPRECOMP_DIR}/CMakeLists.txt")
+    set(PSPRECOMP_PROFILE "" CACHE STRING "Disable host game profile during Android core build" FORCE)
+    set(BUILD_TESTING OFF CACHE BOOL "Disable tests during Android NDK build" FORCE)
+    add_subdirectory("${PSPRECOMP_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/psprecomp_core_build" EXCLUDE_FROM_ALL)
+    if(TARGET psprecomp_core)
+        set(PSPRECOMP_CORE_TARGET psprecomp_core)
+        message(STATUS "Using upstream CMake target: psprecomp_core")
+    endif()
+endif()
+
+# Fallback: if upstream CMake did not expose psprecomp_core target, compile portable src/*.cpp directly
+if(NOT PSPRECOMP_CORE_TARGET AND PSPRECOMP_DIR AND EXISTS "${PSPRECOMP_DIR}/src")
+    file(GLOB_RECURSE PSPRECOMP_CORE_SRC CONFIGURE_DEPENDS "${PSPRECOMP_DIR}/src/*.cpp")
+    if(PSPRECOMP_CORE_SRC)
+        add_library(psprecomp_core_android STATIC ${PSPRECOMP_CORE_SRC})
+        target_include_directories(psprecomp_core_android PUBLIC "${PSPRECOMP_DIR}/include")
+        target_compile_options(psprecomp_core_android PRIVATE -O2 -fno-strict-aliasing)
+        set(PSPRECOMP_CORE_TARGET psprecomp_core_android)
+        message(STATUS "Using fallback static lib: psprecomp_core_android")
+    endif()
+endif()
+
+# Compile generated translation units cleanly in a dedicated static library with -O1
+# so thousands of recompiled PSP functions build quickly without exhausting runner RAM
+set(GENERATED_LIB_TARGET "")
+if(PSPRECOMP_HAS_GENERATED_GAME_CODE AND PSPRECOMP_GENERATED_SOURCES)
+    add_library(t3b_generated_code STATIC ${PSPRECOMP_GENERATED_SOURCES})
+    target_include_directories(t3b_generated_code PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/generated"
+    )
+    if(PSPRECOMP_DIR AND EXISTS "${PSPRECOMP_DIR}/include")
+        target_include_directories(t3b_generated_code PRIVATE "${PSPRECOMP_DIR}/include")
+    endif()
+    if(PSPRECOMP_CORE_TARGET)
+        target_link_libraries(t3b_generated_code PUBLIC ${PSPRECOMP_CORE_TARGET})
+    endif()
+    target_compile_options(t3b_generated_code PRIVATE
+        -O1
+        -fno-strict-aliasing
+        -Wno-unused-variable
+        -Wno-unused-label
+        -Wno-unused-parameter
+        -Wno-unused-but-set-variable
+        -Wno-sign-compare
+        -Wno-parentheses
+    )
+    set(GENERATED_LIB_TARGET t3b_generated_code)
+endif()
+
 set(HOST_SOURCES
     iso9660_reader.cpp
     hle_io.cpp
@@ -27,10 +78,7 @@ set(HOST_SOURCES
     native_bridge.cpp
 )
 
-add_library(3rdbirthday SHARED
-    ${HOST_SOURCES}
-    ${PSPRECOMP_GENERATED_SOURCES}
-)
+add_library(3rdbirthday SHARED ${HOST_SOURCES})
 
 target_include_directories(3rdbirthday PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -46,6 +94,16 @@ endif()
 if(PSPRECOMP_DIR AND EXISTS "${PSPRECOMP_DIR}/include")
     target_include_directories(3rdbirthday PRIVATE "${PSPRECOMP_DIR}/include")
     target_compile_definitions(3rdbirthday PRIVATE HAVE_PSPRECOMP_HEADERS=1)
+endif()
+
+if(GENERATED_LIB_TARGET)
+    target_link_libraries(3rdbirthday PRIVATE
+        -Wl,--whole-archive ${GENERATED_LIB_TARGET} -Wl,--no-whole-archive
+    )
+endif()
+
+if(PSPRECOMP_CORE_TARGET)
+    target_link_libraries(3rdbirthday PRIVATE ${PSPRECOMP_CORE_TARGET})
 endif()
 
 # Enforce strict OpenGL ES 3.0 ABI (no Adreno/Turnip-specific libraries)
