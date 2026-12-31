@@ -6,6 +6,8 @@
 #include "hle_io.h"
 #include "hle_nids_ulus10567.h"
 #include "hle_system.h"
+#include "psp_ge.h"
+#include "psp_sas.h"
 
 #include <algorithm>
 #include <array>
@@ -155,6 +157,7 @@ struct ActiveRuntimeState {
     int32_t next_uid = 1;
 
     // Cooperative PSP kernel thread scheduler (single host OS thread inside psprecomp::Runtime)
+    int32_t crt0_thread_uid = 0;
     int32_t current_thread_uid = 0;
     std::unordered_map<int32_t, ThreadState> threads;
     std::deque<int32_t> ready_queue;
@@ -165,12 +168,22 @@ struct ActiveRuntimeState {
     int32_t src_audio_len = 0;
     int32_t output2_len = 0;
 
-    // Display state mirrored from guest sceDisplaySetFrameBuf
+    // Display, GE, MPEG, and SAS state
+    struct GeQueueEntry {
+        uint32_t pc = 0;
+        uint32_t stall = 0;
+        bool finished = false;
+    };
     uint32_t fb_addr = 0x04000000u;
     uint32_t fb_width = 512u;
     uint32_t fb_fmt = 3u;
-    uint32_t ge_base_addr = 0u;
+    bool fb_dirty_from_ge = false;
     int32_t next_ge_qid = 1;
+    std::unordered_map<int32_t, GeQueueEntry> ge_queues;
+    PspGeEngine ge;
+    PspSasCore sas;
+    int32_t mpeg_ring_packets = 0;
+    int32_t mpeg_ring_free = 0;
     bool umd_active = false;
     std::vector<int16_t> audio_mix_buf;
     std::vector<uint8_t> io_scratch;
@@ -231,6 +244,15 @@ void WriteGuestZeros(psprecomp::GuestMemory& mem, uint32_t addr, size_t len) {
     }
 }
 
+void FillGuestBytes(psprecomp::GuestMemory& mem, uint32_t addr, uint8_t val, uint32_t len) {
+    const uint32_t safe_len = std::min<uint32_t>(len, 32u * 1024u * 1024u);
+    for (uint32_t i = 0; i < safe_len; ++i) {
+        if (IsGuestAddrReadable(addr + i)) {
+            mem.aot_store8(addr + i, val);
+        }
+    }
+}
+
 void CopyGuestBytes(psprecomp::GuestMemory& mem, uint32_t dst, uint32_t src, uint32_t len) {
     if (len == 0 || dst == src) return;
     if (dst > src && dst < src + len) {
@@ -265,37 +287,28 @@ uint32_t AllocGuestBlock(ActiveRuntimeState& st, uint32_t size, uint32_t align, 
     return aligned;
 }
 
-uint32_t WalkGeListInGuest(ActiveRuntimeState& st, psprecomp::GuestMemory& mem,
-                           uint32_t list_addr, uint32_t stall_addr) {
-    constexpr uint32_t kMaxOps = 65536u;
-    uint32_t pc = psprecomp::GuestMemory::canonical(list_addr);
-    const uint32_t stall = stall_addr ? psprecomp::GuestMemory::canonical(stall_addr) : 0u;
-    std::vector<uint32_t> call_stack;
-    call_stack.reserve(16);
-    uint32_t ops = 0u;
-    while (ops < kMaxOps && IsGuestAddrReadable(pc) && (pc & 3u) == 0u) {
-        if (stall != 0u && pc == stall) break;
-        const uint32_t cmd = mem.aot_load32(pc);
-        pc += 4u;
-        ++ops;
-        const uint32_t op = (cmd >> 24u) & 0xFFu;
-        const uint32_t arg = cmd & 0x00FFFFFFu;
-        if (op == 0x10u) {  // BASE
-            st.ge_base_addr = (arg << 8u) & 0xFF000000u;
-        } else if (op == 0x08u) {  // JUMP
-            pc = psprecomp::GuestMemory::canonical((st.ge_base_addr | arg) & ~3u);
-        } else if (op == 0x0Au) {  // CALL
-            if (call_stack.size() < 16u) call_stack.push_back(pc);
-            pc = psprecomp::GuestMemory::canonical((st.ge_base_addr | arg) & ~3u);
-        } else if (op == 0x0Bu) {  // RET
-            if (call_stack.empty()) break;
-            pc = call_stack.back();
-            call_stack.pop_back();
-        } else if (op == 0x0Cu || op == 0x0Fu) {  // END / FINISH
-            if (op == 0x0Cu) break;
-        }
+void SubmitActiveFramebuffer(ActiveRuntimeState& st, const psprecomp::GuestMemory& mem) {
+    if (!st.boot || st.fb_addr == 0u || !IsGuestAddrReadable(st.fb_addr)) return;
+    const uint32_t stride = std::max<uint32_t>(16u, st.fb_width);
+    const uint32_t fmt = st.fb_fmt & 3u;
+    const uint32_t bpp = (fmt == 3u) ? 4u : 2u;
+    const size_t total = static_cast<size_t>(stride) * Gles3Renderer::kPspHeight * bpp;
+    st.fb_scratch.resize(total);
+    ReadGuestBytes(mem, st.fb_addr, st.fb_scratch.data(), total);
+    st.boot->renderer.SubmitFramebuffer(
+        st.fb_scratch.data(), stride, static_cast<PspPixelFormat>(fmt));
+    st.fb_dirty_from_ge = false;
+
+    bool first_frame = false;
+    {
+        auto& ds = DiagState();
+        std::lock_guard<std::mutex> lock(ds.mutex);
+        ds.diag.display_frames++;
+        first_frame = (ds.diag.display_frames == 1u);
     }
-    return ops;
+    if (first_frame) {
+        DiagState().PushEvent("DisplaySetFrameBuf #1 active");
+    }
 }
 
 void PushPcmToAAudio(ActiveRuntimeState& st, psprecomp::GuestMemory& mem,
@@ -318,9 +331,16 @@ void PushPcmToAAudio(ActiveRuntimeState& st, psprecomp::GuestMemory& mem,
         }
     }
     st.boot->audio.PushFrames(st.audio_mix_buf.data(), frames);
-    auto& ds = DiagState();
-    std::lock_guard<std::mutex> lock(ds.mutex);
-    ds.diag.audio_pushes++;
+    bool first_audio = false;
+    {
+        auto& ds = DiagState();
+        std::lock_guard<std::mutex> lock(ds.mutex);
+        ds.diag.audio_pushes++;
+        first_audio = (ds.diag.audio_pushes == 1u);
+    }
+    if (first_audio) {
+        DiagState().PushEvent("AudioOutput #1 -> AAudio");
+    }
 }
 
 inline void SetRet32(psprecomp::AllegrexContext& ctx, uint32_t val) {
@@ -404,6 +424,7 @@ void BootstrapTrampoline(psprecomp::Runtime& rt, psprecomp::AllegrexContext& ctx
         main_t.status = ThreadStatus::Running;
         main_t.ctx = ctx;
         active->threads[main_uid] = main_t;
+        active->crt0_thread_uid = main_uid;
         active->current_thread_uid = main_uid;
         psprecomp::set_runtime_thread_identity(main_uid, main_t.name);
         T3B_LOGI("BootstrapTrampoline: uid=%d sp=0x%08X a0=%u a1=0x%08X -> entry=0x%08X",
@@ -435,6 +456,8 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
     const uint32_t a2 = ctx.gpr[6];
     const uint32_t a3 = ctx.gpr[7];
     const uint32_t t0 = ctx.gpr[8];
+    const uint32_t t1 = ctx.gpr[9];
+    const uint32_t t2 = ctx.gpr[10];
     const std::string_view lib(stub.library);
     const std::string_view name(stub.name ? stub.name : "");
 
@@ -448,7 +471,7 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
             oss << "(0x" << std::hex << std::uppercase << stub.nid << ")";
         }
         ds.diag.last_hle_call = oss.str();
-        if (ds.diag.total_hle_calls <= 32u) {
+        if (ds.diag.total_hle_calls <= 48u) {
             std::ostringstream ev;
             ev << "#" << ds.diag.total_hle_calls << " " << ds.diag.last_hle_call
                << " a0=0x" << std::hex << std::uppercase << a0
@@ -483,17 +506,7 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
             st.fb_addr = a0 ? psprecomp::GuestMemory::canonical(a0) : 0u;
             st.fb_width = a1 ? a1 : 512u;
             st.fb_fmt = a2 & 3u;
-            if (st.fb_addr != 0u && IsGuestAddrReadable(st.fb_addr)) {
-                const uint32_t bpp = (st.fb_fmt == 3u) ? 4u : 2u;
-                const size_t total = static_cast<size_t>(st.fb_width) * Gles3Renderer::kPspHeight * bpp;
-                st.fb_scratch.resize(total);
-                ReadGuestBytes(mem, st.fb_addr, st.fb_scratch.data(), total);
-                st.boot->renderer.SubmitFramebuffer(
-                    st.fb_scratch.data(), st.fb_width, static_cast<PspPixelFormat>(st.fb_fmt));
-                auto& ds = DiagState();
-                std::lock_guard<std::mutex> lock(ds.mutex);
-                ds.diag.display_frames++;
-            }
+            SubmitActiveFramebuffer(st, mem);
             SetRet32(ctx, 0u);
             return false;
         }
@@ -506,6 +519,14 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
         }
         if (name == "sceDisplayWaitVblank" || name == "sceDisplayWaitVblankCB" ||
             name == "sceDisplayWaitVblankStart" || name == "sceDisplayWaitVblankStartCB") {
+            if (st.fb_dirty_from_ge) {
+                if (st.fb_addr == 0u) {
+                    st.fb_addr = st.ge.GetLastFbp();
+                    st.fb_width = st.ge.GetLastFbw();
+                    st.fb_fmt = st.ge.GetLastPsm();
+                }
+                SubmitActiveFramebuffer(st, mem);
+            }
             st.boot->system.SceDisplayWaitVblankStart();
             while (st.boot->paused.load(std::memory_order_relaxed) &&
                    st.boot->running.load(std::memory_order_relaxed)) {
@@ -688,7 +709,7 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
             SetRet32(ctx, 0u);
             return false;
         }
-        if (name == "sceKernelSetCompilerVersion") {
+        if (name == "sceKernelSetCompilerVersion" || stub.nid == 0x1B4217BCu) {
             SetRet32(ctx, 0u);
             return false;
         }
@@ -723,7 +744,7 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
         }
         if (name == "sceKernelStartThread") {
             auto it = st.threads.find(static_cast<int32_t>(a0));
-            if (it != st.threads.end()) {
+            if (it != st.threads.end() && it->second.entry != 0u) {
                 ThreadState& ts = it->second;
                 ts.ctx = {};
                 uint32_t sp = ts.stack_top;
@@ -745,9 +766,29 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
                 ts.ctx.gpr[31] = kExitTrampolineAddr;
                 ts.ctx.pc = ts.entry;
                 ts.status = ThreadStatus::Ready;
-                st.ready_queue.push_back(ts.uid);
-                T3B_LOGI("StartThread(%s, uid=%d) ready at entry=0x%08X sp=0x%08X",
-                         ts.name.c_str(), ts.uid, ts.ctx.pc, ts.ctx.gpr[29]);
+
+                const bool calling_from_crt0 = (st.current_thread_uid == st.crt0_thread_uid);
+                int32_t cur_prio = 32;
+                if (auto cur_it = st.threads.find(st.current_thread_uid); cur_it != st.threads.end()) {
+                    cur_prio = cur_it->second.prio;
+                }
+                if (calling_from_crt0 || ts.prio <= cur_prio) {
+                    st.ready_queue.push_front(ts.uid);
+                } else {
+                    st.ready_queue.push_back(ts.uid);
+                }
+
+                T3B_LOGI("StartThread(%s, uid=%d) ready at entry=0x%08X sp=0x%08X (from_crt0=%d)",
+                         ts.name.c_str(), ts.uid, ts.ctx.pc, ts.ctx.gpr[29], calling_from_crt0 ? 1 : 0);
+                SetRet32(ctx, 0u);
+                if (calling_from_crt0) {
+                    // On PSP LoadExec, module_start exists solely to set SDK version and launch user_main.
+                    // Retire crt0_main immediately so user_main executes instead of falling through at 0x08AF985C.
+                    DiagState().PushEvent("crt0 -> " + ts.name);
+                    return TrySwitchPspThread(st, rt, ctx, /*current_exited=*/true);
+                }
+                ctx.pc = ctx.gpr[31];
+                return TrySwitchPspThread(st, rt, ctx, /*current_exited=*/false);
             }
             SetRet32(ctx, 0u);
             return false;
@@ -861,9 +902,15 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
             SetRet32(ctx, addr ? 0u : 0x800201A8u);
             return false;
         }
-        if (name == "sceKernelCreateLwMutex" || name == "sceKernelDeleteLwMutex" ||
-            name == "sceKernelDeleteFpl" || name == "sceKernelDeleteCallback" ||
-            name == "sceKernelCancelAlarm") {
+        if (name == "sceKernelCreateLwMutex") {
+            if (a0 && IsGuestAddrReadable(a0)) {
+                WriteGuestZeros(mem, a0, 32u);
+            }
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "sceKernelDeleteLwMutex" || name == "sceKernelDeleteFpl" ||
+            name == "sceKernelDeleteCallback" || name == "sceKernelCancelAlarm") {
             SetRet32(ctx, 0u);
             return false;
         }
@@ -887,7 +934,8 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
             return false;
         }
         if (name == "sceUmdWaitDriveStat" || name == "sceUmdWaitDriveStatWithTimer" ||
-            name == "sceUmdWaitDriveStatCB" || name == "sceUmdRegisterUMDCallBack") {
+            name == "sceUmdWaitDriveStatCB" || name == "sceUmdRegisterUMDCallBack" ||
+            name == "sceUmdUnRegisterUMDCallBack" || name == "sceUmdGetErrorStat") {
             SetRet32(ctx, 0u);
             return false;
         }
@@ -966,24 +1014,64 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
         }
     }
 
-    // --- sceGe_user ---
+    // --- sceGe_user (real PSP GE software rasterizer) ---
     if (lib == "sceGe_user") {
         if (name == "sceGeEdramGetAddr") { SetRet32(ctx, psprecomp::GuestMemory::kVramPhysicalBase); return false; }
         if (name == "sceGeEdramGetSize") { SetRet32(ctx, psprecomp::GuestMemory::kVramSize); return false; }
         if (name == "sceGeListEnQueue" || name == "sceGeListEnQueueHead") {
-            const uint32_t ops = WalkGeListInGuest(st, mem, a0, a1);
+            uint32_t next_pc = 0u;
+            bool finished = false;
+            st.ge.ExecuteList(mem, a0, a1, &next_pc, &finished);
             const int32_t qid = st.next_ge_qid++;
+            st.ge_queues[qid] = ActiveRuntimeState::GeQueueEntry{next_pc, a1, finished};
+            st.fb_dirty_from_ge = true;
+            if (st.fb_addr == 0u) {
+                st.fb_addr = st.ge.GetLastFbp();
+                st.fb_width = st.ge.GetLastFbw();
+                st.fb_fmt = st.ge.GetLastPsm();
+            }
+            bool first_ge = false;
             {
                 auto& ds = DiagState();
                 std::lock_guard<std::mutex> lock(ds.mutex);
                 ds.diag.ge_lists++;
+                ds.diag.ge_prims = st.ge.GetPrimitivesDrawn();
+                first_ge = (ds.diag.ge_lists == 1u);
             }
-            (void)ops;
+            if (first_ge) {
+                DiagState().PushEvent("GE List #1 executed");
+            }
             SetRet32(ctx, static_cast<uint32_t>(qid));
             return false;
         }
-        if (name == "sceGeListSync" || name == "sceGeDrawSync" || name == "sceGeListUpdateStallAddr" ||
-            name == "sceGeBreak" || name == "sceGeContinue" || name == "sceGeSetCallback" ||
+        if (name == "sceGeListUpdateStallAddr") {
+            const int32_t qid = static_cast<int32_t>(a0);
+            auto it = st.ge_queues.find(qid);
+            if (it != st.ge_queues.end() && !it->second.finished && it->second.pc != 0u) {
+                uint32_t next_pc = it->second.pc;
+                bool finished = false;
+                st.ge.ExecuteList(mem, it->second.pc, a1, &next_pc, &finished);
+                it->second.pc = next_pc;
+                it->second.stall = a1;
+                it->second.finished = finished;
+                st.fb_dirty_from_ge = true;
+                auto& ds = DiagState();
+                std::lock_guard<std::mutex> lock(ds.mutex);
+                ds.diag.ge_prims = st.ge.GetPrimitivesDrawn();
+            }
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "sceGeListSync" || name == "sceGeDrawSync") {
+            if (name == "sceGeListSync") {
+                st.ge_queues.erase(static_cast<int32_t>(a0));
+            } else {
+                st.ge_queues.clear();
+            }
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "sceGeBreak" || name == "sceGeContinue" || name == "sceGeSetCallback" ||
             name == "sceGeUnsetCallback" || name == "sceGeSaveContext" || name == "sceGeRestoreContext") {
             SetRet32(ctx, 0u);
             return false;
@@ -993,6 +1081,11 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
     // --- sceDmac ---
     if (lib == "sceDmac" && name == "sceDmacMemcpy") {
         CopyGuestBytes(mem, a0, a1, a2);
+        const uint32_t dst_c = psprecomp::GuestMemory::canonical(a0);
+        if (dst_c >= psprecomp::GuestMemory::kVramPhysicalBase &&
+            dst_c < psprecomp::GuestMemory::kVramPhysicalBase + psprecomp::GuestMemory::kVramSize) {
+            st.fb_dirty_from_ge = true;
+        }
         SetRet32(ctx, 0u);
         return false;
     }
@@ -1015,14 +1108,58 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
             SetRet32(ctx, st.boot->system.SceKernelGetSystemTimeLow());
             return false;
         }
+        if (name == "sceKernelLibcGettimeofday") {
+            const auto now = std::chrono::system_clock::now().time_since_epoch();
+            const auto usec = std::chrono::duration_cast<std::chrono::microseconds>(now).count();
+            if (a0 && IsGuestAddrReadable(a0)) {
+                mem.aot_store32(a0 + 0u, static_cast<uint32_t>(usec / 1000000LL));
+                mem.aot_store32(a0 + 4u, static_cast<uint32_t>(usec % 1000000LL));
+            }
+            if (a1 && IsGuestAddrReadable(a1)) {
+                mem.aot_store32(a1 + 0u, 0u);
+                mem.aot_store32(a1 + 4u, 0u);
+            }
+            SetRet32(ctx, 0u);
+            return false;
+        }
     }
 
     // --- Kernel_Library / InterruptManager / sceSuspendForUser ---
-    if (lib == "Kernel_Library" || lib == "InterruptManager" || lib == "sceSuspendForUser") {
+    if (lib == "Kernel_Library") {
+        if (name == "sceKernelMemset") {
+            FillGuestBytes(mem, a0, static_cast<uint8_t>(a1 & 0xFFu), a2);
+            SetRet32(ctx, a0);
+            return false;
+        }
+        if (name == "sceKernelMemcpy") {
+            const uint32_t safe_len = std::min<uint32_t>(a2, 32u * 1024u * 1024u);
+            CopyGuestBytes(mem, a0, a1, safe_len);
+            SetRet32(ctx, a0);
+            return false;
+        }
         if (name == "sceKernelCpuSuspendIntr" || name == "sceKernelIsCpuIntrEnable") {
             SetRet32(ctx, 1u);
             return false;
         }
+        if (!name.empty()) {
+            SetRet32(ctx, 0u);
+            return false;
+        }
+    }
+    if (lib == "sceSuspendForUser") {
+        if (name == "sceKernelVolatileMemLock" || name == "sceKernelVolatileMemTryLock") {
+            // Expose PSP 4 MB volatile RAM region (0x08400000..0x08800000) safely below load base
+            if (a1 && IsGuestAddrReadable(a1)) mem.aot_store32(a1, 0x08400000u);
+            if (a2 && IsGuestAddrReadable(a2)) mem.aot_store32(a2, 0x00400000u);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (!name.empty()) {
+            SetRet32(ctx, 0u);
+            return false;
+        }
+    }
+    if (lib == "InterruptManager") {
         if (!name.empty()) {
             SetRet32(ctx, 0u);
             return false;
@@ -1101,14 +1238,242 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
         }
     }
     if (lib == "scePower") {
-        if (name == "scePowerGetPllClockFrequencyInt") { SetRet32(ctx, 333u); return false; }
-        if (name == "scePowerRegisterCallback" || name == "scePowerUnregitserCallback" ||
+        if (name == "scePowerGetPllClockFrequencyInt" || name == "scePowerGetCpuClockFrequencyInt") {
+            SetRet32(ctx, 333u);
+            return false;
+        }
+        if (name == "scePowerGetBusClockFrequencyInt") {
+            SetRet32(ctx, 166u);
+            return false;
+        }
+        if (name == "scePowerRegisterCallback" || name == "scePowerUnregisterCallback" ||
             name == "scePowerTick") {
             SetRet32(ctx, 0u);
             return false;
         }
     }
     if (lib == "sceImpose" && !name.empty()) { SetRet32(ctx, 0u); return false; }
+
+    // --- sceAtrac3plus (safe boot/stream stubs pending full decoder) ---
+    if (lib == "sceAtrac3plus") {
+        if (name == "sceAtracSetDataAndGetID" || name == "sceAtracSetHalfwayBufferAndGetID") {
+            SetRet32(ctx, 0u);  // valid ATRAC ID 0
+            return false;
+        }
+        if (name == "sceAtracDecodeData") {
+            if (a2 && IsGuestAddrReadable(a2)) mem.aot_store32(a2, 0u);  // samples = 0
+            if (a3 && IsGuestAddrReadable(a3)) mem.aot_store32(a3, 1u);  // end = 1
+            if (t0 && IsGuestAddrReadable(t0)) mem.aot_store32(t0, 0u);  // remain = 0
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "sceAtracGetRemainFrame") {
+            if (a1 && IsGuestAddrReadable(a1)) mem.aot_store32(a1, 0u);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "sceAtracGetSoundSample") {
+            if (a1 && IsGuestAddrReadable(a1)) mem.aot_store32(a1, 0u);
+            if (a2 && IsGuestAddrReadable(a2)) mem.aot_store32(a2, 0xFFFFFFFFu);
+            if (a3 && IsGuestAddrReadable(a3)) mem.aot_store32(a3, 0xFFFFFFFFu);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "sceAtracGetMaxSample") {
+            if (a1 && IsGuestAddrReadable(a1)) mem.aot_store32(a1, 2048u);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "sceAtracGetBitrate") {
+            if (a1 && IsGuestAddrReadable(a1)) mem.aot_store32(a1, 128u);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "sceAtracGetStreamDataInfo") {
+            if (a1 && IsGuestAddrReadable(a1)) mem.aot_store32(a1, 0u);
+            if (a2 && IsGuestAddrReadable(a2)) mem.aot_store32(a2, 0u);
+            if (a3 && IsGuestAddrReadable(a3)) mem.aot_store32(a3, 0u);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "sceAtracGetInternalErrorInfo") {
+            if (a1 && IsGuestAddrReadable(a1)) mem.aot_store32(a1, 0u);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (!name.empty()) {
+            SetRet32(ctx, 0u);
+            return false;
+        }
+    }
+
+    // --- sceMpeg (safe FMV skip stubs pending software decoder) ---
+    if (lib == "sceMpeg") {
+        if (name == "sceMpegQueryMemSize") { SetRet32(ctx, 0x10000u); return false; }
+        if (name == "sceMpegRingbufferQueryMemSize") {
+            const uint32_t pkts = std::clamp<uint32_t>(a0, 1u, 1024u);
+            SetRet32(ctx, pkts * 2048u);
+            return false;
+        }
+        if (name == "sceMpegRingbufferConstruct") {
+            st.mpeg_ring_packets = std::clamp<int32_t>(static_cast<int32_t>(a1), 1, 1024);
+            st.mpeg_ring_free = st.mpeg_ring_packets;
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "sceMpegRingbufferAvailableSize") {
+            SetRet32(ctx, static_cast<uint32_t>(std::max(0, st.mpeg_ring_free)));
+            return false;
+        }
+        if (name == "sceMpegRingbufferPut") {
+            const int32_t avail = std::clamp<int32_t>(static_cast<int32_t>(a1), 0, std::max(0, st.mpeg_ring_free));
+            SetRet32(ctx, static_cast<uint32_t>(avail));
+            return false;
+        }
+        if (name == "sceMpegQueryAtracEsSize") {
+            if (a1 && IsGuestAddrReadable(a1)) mem.aot_store32(a1, 0x800u);
+            if (a2 && IsGuestAddrReadable(a2)) mem.aot_store32(a2, 0x800u);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "sceMpegQueryStreamOffset") {
+            if (a2 && IsGuestAddrReadable(a2)) mem.aot_store32(a2, 0u);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "sceMpegMallocAvcEsBuf") {
+            int32_t uid = -1;
+            const uint32_t addr = AllocGuestBlock(st, 0x10000u, 64u, uid);
+            SetRet32(ctx, addr);
+            return false;
+        }
+        if (name == "sceMpegAvcDecode") {
+            if (a3 && IsGuestAddrReadable(a3)) mem.aot_store32(a3, 0u);  // pic_count = 0
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "sceMpegGetAvcAu" || name == "sceMpegGetAtracAu" || name == "sceMpegGetPcmAu") {
+            SetRet32(ctx, 0x80618001u);  // SCE_MPEG_ERROR_NO_DATA
+            return false;
+        }
+        if (!name.empty()) {
+            SetRet32(ctx, 0u);
+            return false;
+        }
+    }
+
+    // --- sceSasCore (real 32-voice VAG ADPCM / PCM16 / Noise software synthesizer) ---
+    if (lib == "sceSasCore") {
+        if (name == "__sceSasInit") {
+            st.sas.Init(a1, a2, a3, t0);
+            DiagState().PushEvent("sceSasInit grain=" + std::to_string(st.sas.GetGrain()));
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasSetVoice") {
+            st.sas.SetVoiceVag(a1, a2, a3, static_cast<int32_t>(t0));
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasSetVoicePCM") {
+            st.sas.SetVoicePcm(a1, a2, a3, static_cast<int32_t>(t0));
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasSetNoise") {
+            st.sas.SetNoise(a1, a2);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasSetPitch") {
+            st.sas.SetPitch(a1, a2);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasSetVolume") {
+            st.sas.SetVolume(a1, static_cast<int32_t>(a2), static_cast<int32_t>(a3),
+                             static_cast<int32_t>(t0), static_cast<int32_t>(t1));
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasSetADSR") {
+            st.sas.SetAdsr(a1, a2, a3, t0, t1, t2);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasSetSimpleADSR") {
+            st.sas.SetSimpleAdsr(a1, a2, a3);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasSetSL") {
+            st.sas.SetSustainLevel(a1, static_cast<int32_t>(a2));
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasSetKeyOn") {
+            st.sas.SetKeyOn(a1);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasSetKeyOff") {
+            st.sas.SetKeyOff(a1);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasSetPause") {
+            st.sas.SetPause(a1, a2 != 0u);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasGetEndFlag") { SetRet32(ctx, st.sas.GetEndFlag()); return false; }
+        if (name == "__sceSasGetPauseFlag") { SetRet32(ctx, st.sas.GetPauseFlag()); return false; }
+        if (name == "__sceSasGetEnvelopeHeight") {
+            SetRet32(ctx, static_cast<uint32_t>(st.sas.GetEnvelopeHeight(a1)));
+            return false;
+        }
+        if (name == "__sceSasGetAllEnvelopeHeights") {
+            if (a1 && IsGuestAddrReadable(a1)) {
+                int32_t envs[PspSasCore::kNumVoices]{};
+                st.sas.GetAllEnvelopeHeights(envs);
+                WriteGuestBytes(mem, a1, reinterpret_cast<const uint8_t*>(envs), sizeof(envs));
+            }
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasCore") {
+            st.sas.Core(mem, a1);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasCoreWithMix") {
+            st.sas.CoreWithMix(mem, a1, static_cast<int32_t>(a2), static_cast<int32_t>(a3));
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasSetGrain") {
+            st.sas.SetGrain(a1);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasGetGrain") { SetRet32(ctx, st.sas.GetGrain()); return false; }
+        if (name == "__sceSasSetOutputmode") {
+            st.sas.SetOutputMode(a1);
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "__sceSasGetOutputmode") { SetRet32(ctx, st.sas.GetOutputMode()); return false; }
+        if (name == "__sceSasSetADSRmode" || name == "__sceSasRevType" ||
+            name == "__sceSasRevParam" || name == "__sceSasRevVON" ||
+            name == "__sceSasRevEVOL") {
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (!name.empty()) {
+            SetRet32(ctx, 0u);
+            return false;
+        }
+    }
     if (lib == "sceUtility") {
         if (name == "sceUtilityGetSystemParamInt" && a1 && IsGuestAddrReadable(a1)) {
             uint32_t val = 0u;
@@ -1340,7 +1705,7 @@ std::string RuntimeHost::FormatDiagnostics() const {
     }
     oss << "HLE Calls: " << ds.diag.total_hle_calls
         << " | Display: " << ds.diag.display_frames
-        << " | GE: " << ds.diag.ge_lists
+        << " | GE: " << ds.diag.ge_lists << " (" << ds.diag.ge_prims << " prims)"
         << " | IO: " << ds.diag.io_opens
         << " | Audio: " << ds.diag.audio_pushes << "\n";
     if (!ds.diag.last_hle_call.empty()) {

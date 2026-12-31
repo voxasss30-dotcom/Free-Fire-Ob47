@@ -85,6 +85,8 @@ set(HOST_SOURCES
     hle_io.cpp
     hle_ctrl.cpp
     hle_system.cpp
+    psp_ge.cpp
+    psp_sas.cpp
     hle_runtime_bind.cpp
     aaudio_backend.cpp
     gles3_renderer.cpp

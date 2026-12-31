@@ -22,6 +22,7 @@ struct BootDiagnostics {
     uint64_t total_hle_calls = 0;
     uint64_t display_frames = 0;
     uint64_t ge_lists = 0;
+    uint64_t ge_prims = 0;
     uint64_t io_opens = 0;
     uint64_t audio_pushes = 0;
     std::string registry_symbol;
