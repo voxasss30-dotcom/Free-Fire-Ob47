@@ -322,10 +322,16 @@ jobs:
           else
             TASK="assembleDebug"
           fi
-          gradle --no-daemon --stacktrace \
+          GRADLE_LOG="${GITHUB_WORKSPACE}/work/gradle_build.log"
+          mkdir -p "${GITHUB_WORKSPACE}/work"
+          if ! gradle --no-daemon \
             -PpsprecompDir="${PSPRECOMP_DIR}" \
             -PnativeBuildType="Release" \
-            "${TASK}"
+            "${TASK}" 2>&1 | tee "${GRADLE_LOG}"; then
+            echo "=== EXACT COMPILER / NINJA ERRORS ==="
+            grep -nE "FAILED:|fatal error:|error:|undefined symbol|ld\.lld:" "${GRADLE_LOG}" | head -n 60 || true
+            exit 1
+          fi
 
       - name: Verify APK contains real ARM64 lib3rdbirthday.so
         run: |

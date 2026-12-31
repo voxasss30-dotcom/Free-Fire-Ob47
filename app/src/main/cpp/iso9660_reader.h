@@ -51,6 +51,8 @@ private:
     static std::string NormalizePath(const std::string& raw_path);
     static std::string ToUpper(std::string s);
 
+    static constexpr size_t kReadAheadBytes = 256u * 1024u;
+
     mutable std::mutex mutex_;
     int fd_ = -1;
     uint64_t image_size_ = 0;
@@ -62,6 +64,11 @@ private:
     uint32_t root_size_ = 0;
     bool has_boot_bin_ = false;
     bool has_eboot_bin_ = false;
+
+    // 256 KB sequential read-ahead cache to reduce Android SAF pread64 syscall overhead
+    mutable std::vector<uint8_t> ra_buffer_;
+    mutable uint64_t ra_disk_offset_ = 0;
+    mutable size_t ra_valid_bytes_ = 0;
 };
 
 }  // namespace t3b

@@ -25,9 +25,9 @@ android {
 
         externalNativeBuild {
             cmake {
+                targets += listOf("3rdbirthday")
                 cppFlags += listOf(
                     "-std=c++20",
-                    "-O2",
                     "-fexceptions",
                     "-frtti",
                     "-Wall",

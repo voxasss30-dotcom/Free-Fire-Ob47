@@ -249,12 +249,14 @@ void Gles3Renderer::SubmitFramebuffer(const void* data, uint32_t stride_px, PspP
 
 void Gles3Renderer::UpdateFramePacingAndFps() {
     const int target_fps = frame_limit_fps_.load(std::memory_order_relaxed);
-    const uint64_t target_frame_ns = 1000000000ull / static_cast<uint64_t>(target_fps <= 30 ? 30 : 60);
     uint64_t now = NowSteadyNs();
-    if (last_frame_ns_ != 0 && now > last_frame_ns_) {
+    // At 60 FPS let Android SurfaceFlinger/EGL VSync pace frames cleanly without sleep jitter.
+    // Only throttle manually when the user explicitly selects the 30 FPS limiter.
+    if (target_fps <= 30 && last_frame_ns_ != 0 && now > last_frame_ns_) {
+        constexpr uint64_t k30FpsFrameNs = 1000000000ull / 30ull;
         const uint64_t elapsed = now - last_frame_ns_;
-        if (elapsed < target_frame_ns) {
-            std::this_thread::sleep_for(std::chrono::nanoseconds(target_frame_ns - elapsed));
+        if (elapsed < k30FpsFrameNs) {
+            std::this_thread::sleep_for(std::chrono::nanoseconds(k30FpsFrameNs - elapsed));
             now = NowSteadyNs();
         }
     }
@@ -280,9 +282,6 @@ void Gles3Renderer::OnDrawFrame() {
         return;
     }
 
-    const int scale = resolution_scale_.load(std::memory_order_relaxed);
-    EnsureInternalRenderTarget(scale);
-
     {
         std::lock_guard<std::mutex> lock(fb_mutex_);
         if (fb_dirty_ && rgba_staging_.size() == kPspWidth * kPspHeight) {
@@ -294,20 +293,27 @@ void Gles3Renderer::OnDrawFrame() {
         }
     }
 
-    // Pass 1: render into internal scaled FBO (1x/2x/3x of 480x272) for consistent Mali-safe pipeline
-    glBindFramebuffer(GL_FRAMEBUFFER, scaled_fbo_);
-    glViewport(0, 0, static_cast<int>(kPspWidth) * scale, static_cast<int>(kPspHeight) * scale);
-    glClearColor(0.043f, 0.055f, 0.078f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glUseProgram(program_);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, fb_tex_);
-    glUniform1i(uniform_tex_, 0);
-    glUniform2f(uniform_scale_, 1.0f, 1.0f);
-    glBindVertexArray(vao_);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    const int scale = resolution_scale_.load(std::memory_order_relaxed);
+    GLuint present_tex = fb_tex_;
 
-    // Pass 2: present to screen with exact 480:272 PSP aspect ratio preservation
+    // ARM Mali TBDR optimization: bypass offscreen FBO pass at 1x to halve memory bandwidth.
+    if (scale > 1) {
+        EnsureInternalRenderTarget(scale);
+        glBindFramebuffer(GL_FRAMEBUFFER, scaled_fbo_);
+        glViewport(0, 0, static_cast<int>(kPspWidth) * scale, static_cast<int>(kPspHeight) * scale);
+        glClearColor(0.043f, 0.055f, 0.078f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glUseProgram(program_);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, fb_tex_);
+        glUniform1i(uniform_tex_, 0);
+        glUniform2f(uniform_scale_, 1.0f, 1.0f);
+        glBindVertexArray(vao_);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        present_tex = scaled_tex_;
+    }
+
+    // Present to default framebuffer with exact 480:272 PSP aspect ratio preservation
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, surface_width_, surface_height_);
     glClearColor(0.043f, 0.055f, 0.078f, 1.0f);
@@ -323,8 +329,12 @@ void Gles3Renderer::OnDrawFrame() {
         sy = target_aspect / screen_aspect;
     }
 
-    glBindTexture(GL_TEXTURE_2D, scaled_tex_);
+    glUseProgram(program_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, present_tex);
+    glUniform1i(uniform_tex_, 0);
     glUniform2f(uniform_scale_, 1.0f / sx, 1.0f / sy);
+    glBindVertexArray(vao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
 }

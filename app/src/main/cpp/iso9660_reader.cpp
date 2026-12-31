@@ -59,6 +59,8 @@ bool Iso9660Reader::MountFd(int fd, const std::string& display_name) {
     root_size_ = 0;
     has_boot_bin_ = false;
     has_eboot_bin_ = false;
+    ra_valid_bytes_ = 0;
+    ra_disk_offset_ = 0;
     display_name_ = display_name;
 
     if (fd < 0) {
@@ -106,6 +108,9 @@ void Iso9660Reader::Unmount() {
         ::close(fd_);
         fd_ = -1;
     }
+    ra_valid_bytes_ = 0;
+    ra_disk_offset_ = 0;
+    ra_buffer_.clear();
 }
 
 bool Iso9660Reader::IsMounted() const {
@@ -352,21 +357,68 @@ int64_t Iso9660Reader::ReadAt(uint32_t lba, uint64_t file_offset, uint32_t file_
 
     uint8_t* out = static_cast<uint8_t*>(dst);
     uint64_t remaining = to_read;
-    off64_t disk_offset = static_cast<off64_t>(lba) * static_cast<off64_t>(kSectorSize) +
-                          static_cast<off64_t>(file_offset);
+    uint64_t disk_offset = static_cast<uint64_t>(lba) * static_cast<uint64_t>(kSectorSize) + file_offset;
+
+    // Bypass cache for very large bulk reads to avoid extra memcpy
+    if (to_read >= kReadAheadBytes) {
+        while (remaining > 0) {
+            const ssize_t n = ::pread64(fd_, out, static_cast<size_t>(remaining), static_cast<off64_t>(disk_offset));
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                LOGE("ReadAt pread64 failed: %s", std::strerror(errno));
+                return -1;
+            }
+            if (n == 0) break;
+            out += n;
+            disk_offset += static_cast<uint64_t>(n);
+            remaining -= static_cast<uint64_t>(n);
+        }
+        return static_cast<int64_t>(to_read - remaining);
+    }
+
+    // Sequential 256 KB read-ahead cache for small/medium asset reads
+    if (ra_buffer_.size() < kReadAheadBytes) {
+        ra_buffer_.resize(kReadAheadBytes);
+    }
 
     while (remaining > 0) {
-        const ssize_t n = ::pread64(fd_, out, static_cast<size_t>(remaining), disk_offset);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            LOGE("ReadAt pread64 failed: %s", std::strerror(errno));
-            return -1;
+        const bool hit = (ra_valid_bytes_ > 0) &&
+                         (disk_offset >= ra_disk_offset_) &&
+                         (disk_offset < ra_disk_offset_ + ra_valid_bytes_);
+        if (!hit) {
+            ra_disk_offset_ = disk_offset & ~(static_cast<uint64_t>(kSectorSize) - 1u);
+            ra_valid_bytes_ = 0;
+            size_t filled = 0;
+            while (filled < kReadAheadBytes) {
+                const ssize_t n = ::pread64(
+                    fd_,
+                    ra_buffer_.data() + filled,
+                    kReadAheadBytes - filled,
+                    static_cast<off64_t>(ra_disk_offset_ + filled)
+                );
+                if (n < 0) {
+                    if (errno == EINTR) continue;
+                    LOGE("ReadAhead pread64 failed: %s", std::strerror(errno));
+                    return (to_read - remaining) > 0 ? static_cast<int64_t>(to_read - remaining) : -1;
+                }
+                if (n == 0) break;
+                filled += static_cast<size_t>(n);
+            }
+            ra_valid_bytes_ = filled;
+            if (ra_valid_bytes_ == 0 || disk_offset >= ra_disk_offset_ + ra_valid_bytes_) {
+                break;
+            }
         }
-        if (n == 0) break;
-        out += n;
-        disk_offset += n;
-        remaining -= static_cast<uint64_t>(n);
+
+        const size_t cache_off = static_cast<size_t>(disk_offset - ra_disk_offset_);
+        const size_t avail = ra_valid_bytes_ - cache_off;
+        const size_t chunk = std::min<size_t>(avail, static_cast<size_t>(remaining));
+        std::memcpy(out, ra_buffer_.data() + cache_off, chunk);
+        out += chunk;
+        disk_offset += chunk;
+        remaining -= chunk;
     }
+
     return static_cast<int64_t>(to_read - remaining);
 }
 

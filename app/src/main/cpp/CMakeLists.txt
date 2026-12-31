@@ -116,7 +116,8 @@ target_link_libraries(3rdbirthday PRIVATE
 )
 
 target_compile_options(3rdbirthday PRIVATE
-    -O2
+    -O3
     -fno-strict-aliasing
+    -fomit-frame-pointer
     -fvisibility=hidden
 )
