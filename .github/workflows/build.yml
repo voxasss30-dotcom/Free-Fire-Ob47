@@ -231,14 +231,72 @@ jobs:
 
           find "${GAME_DIR}" -maxdepth 4 -type f -exec ls -lh {} +
 
-      - name: Extract and verify decrypted PSP ELF executable
+      - name: Extract and verify decrypted PSP ELF executable (with pspdecrypt for ~PSP)
         run: |
           set -euo pipefail
           EXTRACTED_DIR="${GITHUB_WORKSPACE}/work/extracted"
           mkdir -p "${EXTRACTED_DIR}"
           chmod +x scripts/extract_psp_boot.py scripts/run_psprecomp.sh
-          python3 scripts/extract_psp_boot.py "${GAME_INPUT_DIR}" "${EXTRACTED_DIR}"
-          echo "GAME_ELF_PATH=${EXTRACTED_DIR}/GAME_DECRYPTED.ELF" >> "$GITHUB_ENV"
+
+          python3 scripts/extract_psp_boot.py "${GAME_INPUT_DIR}" "${EXTRACTED_DIR}" --allow-encrypted
+
+          GAME_ELF="${EXTRACTED_DIR}/GAME_DECRYPTED.ELF"
+          if [[ ! -f "${GAME_ELF}" ]]; then
+            EBOOT_ENC="${EXTRACTED_DIR}/EBOOT.BIN"
+            if [[ ! -f "${EBOOT_ENC}" ]]; then
+              echo "::error::Neither decrypted ELF nor EBOOT.BIN was extracted."
+              exit 1
+            fi
+
+            echo "=== Building open-source pspdecrypt (John-K/pspdecrypt) to decrypt ~PSP EBOOT.BIN ==="
+            DEC_DIR="${GITHUB_WORKSPACE}/third_party/pspdecrypt"
+            rm -rf "${DEC_DIR}"
+            git clone --depth 1 https://github.com/John-K/pspdecrypt.git "${DEC_DIR}"
+            make -C "${DEC_DIR}" -j"$(nproc)"
+
+            PSPDECRYPT_BIN="$(find "${DEC_DIR}" -maxdepth 2 -type f -name 'pspdecrypt' -executable | head -n 1 || true)"
+            if [[ -z "${PSPDECRYPT_BIN}" ]]; then
+              echo "::error::Failed to locate compiled pspdecrypt binary."
+              find "${DEC_DIR}" -maxdepth 2 -ls
+              exit 1
+            fi
+
+            echo "=== pspdecrypt usage ==="
+            "${PSPDECRYPT_BIN}" --help 2>&1 || true
+
+            echo "=== Decrypting ${EBOOT_ENC} ==="
+            DEC_WORK="${EXTRACTED_DIR}/dec_work"
+            mkdir -p "${DEC_WORK}"
+            cp "${EBOOT_ENC}" "${DEC_WORK}/EBOOT.BIN"
+            pushd "${DEC_WORK}" >/dev/null
+            if ! "${PSPDECRYPT_BIN}" EBOOT.BIN GAME_DECRYPTED.ELF; then
+              echo "Retrying pspdecrypt with single-arg invocation..."
+              "${PSPDECRYPT_BIN}" EBOOT.BIN || true
+            fi
+            popd >/dev/null
+
+            FOUND_ELF="$(python3 -c '
+          import pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          for p in sorted(root.rglob("*")):
+              if p.is_file() and p.stat().st_size >= 64:
+                  if p.open("rb").read(4) == b"\x7fELF":
+                      print(p)
+                      break
+          ' "${DEC_WORK}")"
+
+            if [[ -z "${FOUND_ELF}" ]]; then
+              echo "::error::pspdecrypt did not produce a valid \\x7fELF file."
+              ls -la "${DEC_WORK}"
+              exit 1
+            fi
+
+            echo "Found decrypted ELF: ${FOUND_ELF}"
+            cp "${FOUND_ELF}" "${GAME_ELF}"
+          fi
+
+          python3 scripts/extract_psp_boot.py --verify-elf "${GAME_ELF}"
+          echo "GAME_ELF_PATH=${GAME_ELF}" >> "$GITHUB_ENV"
           ls -lh "${EXTRACTED_DIR}"
 
       - name: Run PSPRecomp analysis & C++ codegen (profile 3rd_birthday)

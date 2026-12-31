@@ -144,10 +144,19 @@ def describe_elf(elf_path: Path) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        print(f"Usage: {sys.argv[0]} <input_dir> <output_dir>", file=sys.stderr)
+    if len(sys.argv) < 3:
+        print(
+            f"Usage: {sys.argv[0]} <input_dir> <output_dir> [--allow-encrypted]\n"
+            f"       {sys.argv[0]} --verify-elf <elf_path>",
+            file=sys.stderr,
+        )
         return 2
 
+    if sys.argv[1] == "--verify-elf":
+        describe_elf(Path(sys.argv[2]))
+        return 0
+
+    allow_encrypted = "--allow-encrypted" in sys.argv[3:]
     input_dir = Path(sys.argv[1])
     output_dir = Path(sys.argv[2])
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -173,7 +182,6 @@ def main() -> int:
     # 2. ISO9660 extraction
     iso_candidates = [p for p in files if p.suffix.lower() == ".iso"]
     if not iso_candidates:
-        # Also detect raw ISO by CD001 signature at sector 16
         for p in files:
             with p.open("rb") as fh:
                 fh.seek(16 * SECTOR_SIZE)
@@ -181,6 +189,7 @@ def main() -> int:
                 if len(pvd) == 6 and pvd[0] == 1 and pvd[1:6] == b"CD001":
                     iso_candidates.append(p)
 
+    encrypted_eboot: Path | None = None
     for iso_path in iso_candidates:
         print(f"Inspecting ISO9660 image: {iso_path}")
         for rel in (
@@ -196,6 +205,7 @@ def main() -> int:
             print(f"Extracting {'/'.join(rel)} (LBA={lba}, size={size} bytes)")
             copy_iso_range(iso_path, lba, size, out_raw)
             magic = out_raw.open("rb").read(4)
+            print(f"  -> magic={magic!r} (hex={magic.hex()})")
             if magic == ELF_MAGIC:
                 shutil.copy2(out_raw, final_elf)
                 describe_elf(final_elf)
@@ -206,9 +216,15 @@ def main() -> int:
                     return 0
             if magic == PSP_ENC_MAGIC:
                 print(
-                    f"NOTE: {rel[-1]} is encrypted (~PSP). Checking next candidate...",
+                    f"NOTE: {rel[-1]} is encrypted (~PSP).",
                     file=sys.stderr,
                 )
+                if rel[-1].upper() == "EBOOT.BIN":
+                    encrypted_eboot = out_raw
+
+    if allow_encrypted and encrypted_eboot is not None:
+        print(f"ENCRYPTED_EBOOT={encrypted_eboot}")
+        return 0
 
     print(
         "ERROR: Could not locate a decrypted ELF executable (\\x7fELF). "
