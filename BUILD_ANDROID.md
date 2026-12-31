@@ -4,7 +4,7 @@ Repositori privat `voxasss30-dotcom/Free-Fire-Ob47` ini berisi proyek lengkap ho
 
 ## Konfigurasi Release Privat (Sudah Dipasang)
 
-- **Release Tag**: `3rd-birthday-raw`
+- **Release Tag**: `ob47`
 - **Asset**: `3rd.Birthday.The.USA.zip`
 - **SHA-256**: `5df848cdee9f12a8ccb09bb16a01c6017a09abf61a4a7b07fd7c6f749ea83728`
 - **Autentikasi**: Menggunakan `gh release download` dengan `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` (aman untuk repositori privat).

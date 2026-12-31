@@ -7,7 +7,7 @@ on:
         description: "GitHub Release tag in Free-Fire-Ob47 containing the .zip/.iso or decrypted BOOT.BIN/EBOOT.BIN"
         required: false
         type: string
-        default: "3rd-birthday-raw"
+        default: "ob47"
       asset_name:
         description: "Release asset filename in the private repo"
         required: false
@@ -125,7 +125,7 @@ jobs:
           echo "=== Built PSPRecomp binaries ==="
           find "${PSPRECOMP_DIR}/out/framework" -maxdepth 3 -type f -executable | sort
 
-      - name: Fetch game archive from PRIVATE Release (3rd-birthday-raw) & verify SHA-256
+      - name: Fetch game archive from PRIVATE Release (ob47) & verify SHA-256
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
@@ -141,7 +141,7 @@ jobs:
           mkdir -p "${GAME_DIR}"
           echo "GAME_INPUT_DIR=${GAME_DIR}" >> "$GITHUB_ENV"
 
-          RELEASE_TAG="${INPUT_RELEASE_TAG:-${VAR_RELEASE_TAG:-3rd-birthday-raw}}"
+          RELEASE_TAG="${INPUT_RELEASE_TAG:-${VAR_RELEASE_TAG:-ob47}}"
           ASSET_NAME="${INPUT_ASSET_NAME:-${VAR_ASSET_NAME:-3rd.Birthday.The.USA.zip}}"
           EXPECTED_SHA256="${INPUT_EXPECTED_SHA256:-5df848cdee9f12a8ccb09bb16a01c6017a09abf61a4a7b07fd7c6f749ea83728}"
           SOURCE_URL="${INPUT_SOURCE_URL:-$SECRET_SOURCE_URL}"
