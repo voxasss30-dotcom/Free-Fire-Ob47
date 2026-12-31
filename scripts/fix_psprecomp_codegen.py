@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """
+fix_psprecomp_codegen.py (v2)
+
 Fixes two verified upstream jessicanataliagta/PSPRecomp codegen issues in generated C++ units:
   1. Functions referencing `local_pc` and/or `entry_id` without declaring them locally.
      Solved via anonymous-namespace `thread_local` fallback using the exact types read from
@@ -10,6 +12,10 @@ Fixes two verified upstream jessicanataliagta/PSPRecomp codegen issues in genera
      (including enclosing namespace / extern "C" linkage, if any) across all generated files
      and emitting matching forward declarations in every unit that references them.
 
+Also writes `fix_codegen_summary.txt` into <analysis_dir> and fails fast with exact diagnostics
+if any `invoke_chained_direct<&recomp_unit_XXXX, ...>` target has neither a definition nor an
+existing declaration anywhere in <generated_dir> (saving ~8 minutes of doomed CI compilation).
+
 Does NOT fabricate any game offsets, addresses, NIDs, or fake functions.
 """
 
@@ -19,6 +25,7 @@ import pathlib
 import re
 import sys
 
+SCRIPT_VERSION = "v2-fdecl"
 TYPE_PATTERN = r"(?:const\s+)?(?:std::)?(?:u?int(?:8|16|32|64)_t|size_t|unsigned\s+int|unsigned|int)"
 MARKER = "// [psprecomp-android-compat: local_pc/entry_id + forward decls]"
 
@@ -39,6 +46,21 @@ _RE_DEF = re.compile(
     re.MULTILINE,
 )
 
+_RE_DECL = re.compile(
+    r"^[ \t]*"
+    r"(?:(?:\[\[[^\]]*\]\]|__attribute__\s*\(\([^)]*\)\))\s+)*"
+    r"("
+    r"(?:extern\s+(?:\"C\"\s+)?|static\s+|inline\s+)*"
+    r"[\w:<>*&\s]+?\brecomp_unit_\d+\s*\([^;{}]*?\)"
+    r"(?:\s*->\s*[\w:<>*&\s]+?)?"
+    r"(?:\s*noexcept(?:\s*\([^)]*\))?)?"
+    r")"
+    r"\s*;",
+    re.MULTILINE,
+)
+
+_RE_CHAINED_REF = re.compile(r"invoke_chained_direct\s*<\s*&\s*(recomp_unit_\d+)\b")
+
 _RE_SCOPE_TOKEN = re.compile(
     r"\bextern\s+\"C\"\s*\{|\bnamespace\s+([A-Za-z_][\w:]*)\s*\{|\bnamespace\s*\{|\{|\}"
 )
@@ -55,7 +77,7 @@ def mask_comments_and_strings(text: str, keep_extern_c: bool = False) -> str:
     return _MASK_RE.sub(_repl, text)
 
 
-def find_exact_types(files: list[pathlib.Path]) -> tuple[str, str]:
+def find_exact_types(files: list[pathlib.Path]) -> tuple[str, str, dict[str, int], dict[str, int]]:
     re_var = lambda name: re.compile(rf"\b({TYPE_PATTERN})\s+{name}\b(?:\s*[=;,)])")
     re_local = re_var("local_pc")
     re_entry = re_var("entry_id")
@@ -74,9 +96,7 @@ def find_exact_types(files: list[pathlib.Path]) -> tuple[str, str]:
 
     local_type = max(local_counts, key=local_counts.get) if local_counts else "std::uint32_t"
     entry_type = max(entry_counts, key=entry_counts.get) if entry_counts else "std::uint32_t"
-    print(f"Observed local_pc types: {local_counts}")
-    print(f"Observed entry_id types: {entry_counts}")
-    return local_type, entry_type
+    return local_type, entry_type, local_counts, entry_counts
 
 
 def active_scope_at(masked_prefix: str) -> tuple[str, bool]:
@@ -100,55 +120,63 @@ def active_scope_at(masked_prefix: str) -> tuple[str, bool]:
 
 def collect_recomp_unit_declarations(
     files: list[pathlib.Path],
-) -> tuple[dict[str, tuple[str, bool, str]], set[str]]:
+) -> tuple[dict[str, tuple[str, bool, str]], set[str], set[str]]:
     """
-    Find every real `recomp_unit_<num>(...) {` definition across all generated files.
+    Find every real `recomp_unit_<num>(...) {` definition (and fallback `;` declaration)
+    across all generated files.
     Returns:
       - dict[func_name] -> (enclosing_ns, in_extern_c, forward_decl_stmt)
       - set of static/internal unit names found
+      - set of names seen in existing declarations (`;`)
     """
     found: dict[str, tuple[str, bool, str]] = {}
     static_names: set[str] = set()
+    existing_decl_names: set[str] = set()
 
+    def _record_match(masked: str, m: re.Match[str], is_def: bool) -> None:
+        sig = " ".join(m.group(1).split())
+        name_m = re.search(r"\b(recomp_unit_\d+)\b", sig)
+        if not name_m:
+            return
+        fname = name_m.group(1)
+        prefix_before_name = sig[: name_m.start()].strip()
+        if not prefix_before_name or prefix_before_name in ("if", "while", "for", "switch", "return", "else"):
+            return
+        if re.search(r"\bstatic\b", prefix_before_name):
+            static_names.add(fname)
+            return
+        if not is_def:
+            existing_decl_names.add(fname)
+            if fname in found:
+                return
+        elif fname in found:
+            return
+
+        ns_name, in_extern_c = active_scope_at(masked[: m.start()])
+        decl_sig = re.sub(r"^(?:extern\s+\"C\"\s+)+", "", sig)
+        decl_sig = re.sub(r"^extern\s+", "", decl_sig)
+        if sig.startswith('extern "C"'):
+            in_extern_c = True
+        found[fname] = (ns_name, in_extern_c, f"{decl_sig};")
+
+    # Pass 1: real definitions first (highest accuracy)
     for path in files:
         text = path.read_text(encoding="utf-8", errors="replace")
         masked = mask_comments_and_strings(text, keep_extern_c=True)
         for m in _RE_DEF.finditer(masked):
-            sig = " ".join(m.group(1).split())
-            name_m = re.search(r"\b(recomp_unit_\d+)\b", sig)
-            if not name_m:
-                continue
-            fname = name_m.group(1)
-            prefix_before_name = sig[: name_m.start()].strip()
-            if not prefix_before_name or prefix_before_name in ("if", "while", "for", "switch", "return", "else"):
-                continue
-            if re.search(r"\bstatic\b", prefix_before_name):
-                static_names.add(fname)
-                continue
-            if fname in found:
-                continue
+            _record_match(masked, m, is_def=True)
 
-            ns_name, in_extern_c = active_scope_at(masked[: m.start()])
-            # Strip redundant inline keyword only if extern linkage wasn't intended? Keep clean signature.
-            decl_sig = re.sub(r"^(?:extern\s+\"C\"\s+)+", "", sig)
-            if sig.startswith('extern "C"'):
-                in_extern_c = True
-            found[fname] = (ns_name, in_extern_c, f"{decl_sig};")
+    # Pass 2: existing declarations (covers header-only / external declarations)
+    for path in files:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        masked = mask_comments_and_strings(text, keep_extern_c=True)
+        for m in _RE_DECL.finditer(masked):
+            _record_match(masked, m, is_def=False)
 
-    print(f"Collected {len(found)} external recomp_unit_* forward declaration(s).")
-    if static_names:
-        print(f"Note: skipped {len(static_names)} static recomp_unit_* definition(s): {sorted(static_names)[:5]}")
-    for fname in sorted(found)[:5]:
-        ns_name, in_c, decl = found[fname]
-        print(f"  sample decl (ns='{ns_name}', extern_c={in_c}): {decl}")
-    return found, static_names
+    return found, static_names, existing_decl_names
 
 
 def find_include_insertion_index(lines: list[str]) -> int:
-    """
-    Insert immediately after the leading #include / #pragma block (proven clean on CI for
-    local_pc/entry_id anonymous-namespace declarations).
-    """
     idx = 0
     in_block_comment = False
     last_include = -1
@@ -175,14 +203,12 @@ def find_include_insertion_index(lines: list[str]) -> int:
 
 
 def find_first_recomp_def_info(text: str) -> tuple[int, str, bool] | None:
-    """Return (line_index_0based, enclosing_ns, in_extern_c) for the first recomp_unit_* definition."""
     masked = mask_comments_and_strings(text, keep_extern_c=True)
     for m in _RE_DEF.finditer(masked):
         sig = " ".join(m.group(1).split())
         name_m = re.search(r"\b(recomp_unit_\d+)\b", sig)
         if not name_m:
             continue
-        # Walk backwards to the start of the line so we never split attributes above the signature
         line_idx = text.count("\n", 0, m.start())
         ns_name, in_extern_c = active_scope_at(masked[: m.start()])
         return line_idx, ns_name, in_extern_c
@@ -236,28 +262,30 @@ def patch_file(
     local_type: str,
     entry_type: str,
     all_decls: dict[str, tuple[str, bool, str]],
-) -> tuple[bool, int, set[str]]:
+) -> tuple[bool, int, set[str], set[str]]:
     text = path.read_text(encoding="utf-8", errors="replace")
     if MARKER in text:
-        return False, 0, set()
+        return False, 0, set(), set()
 
     masked = mask_comments_and_strings(text)
     uses_local = bool(re.search(r"\blocal_pc\b", masked))
     uses_entry = bool(re.search(r"\bentry_id\b", masked))
     referenced_units = set(re.findall(r"\b(recomp_unit_\d+)\b", masked))
+    chained_refs = set(_RE_CHAINED_REF.findall(masked))
 
     missing_units = {u for u in referenced_units if u not in all_decls}
+    missing_chained = {u for u in chained_refs if u not in all_decls}
     needed_decls = [all_decls[u] for u in sorted(referenced_units) if u in all_decls]
 
     if not uses_local and not uses_entry and not needed_decls:
-        return False, 0, missing_units
+        return False, 0, missing_units, missing_chained
 
     lines = text.splitlines(keepends=True)
     inc_idx = find_include_insertion_index(lines)
 
     top_snippet: list[str] = [
         "\n",
-        f"{MARKER}\n",
+        f"{MARKER} ({SCRIPT_VERSION})\n",
         "#include <cstdint>\n",
         "#include <cstddef>\n",
     ]
@@ -274,7 +302,7 @@ def patch_file(
     other_scope_decls: list[tuple[str, bool, str]] = []
 
     if def_info is not None:
-        def_line, def_ns, def_extern_c = def_info
+        _, def_ns, def_extern_c = def_info
         for d in needed_decls:
             if d[0] == def_ns and d[1] == def_extern_c:
                 same_scope_decls.append(d)
@@ -284,13 +312,10 @@ def patch_file(
         other_scope_decls = needed_decls
 
     if other_scope_decls:
-        # Place cross-namespace forward declarations after the include block (with explicit namespace wrappers)
         top_snippet.extend(format_decl_block(other_scope_decls, current_ns="", current_extern_c=False))
     top_snippet.append("\n")
 
     if def_info is not None and same_scope_decls and def_info[0] >= inc_idx:
-        # Insert same-namespace forward decls right before the first recomp_unit_* definition so any
-        # file-local `using` directives / type aliases between #include and the definition are in scope.
         def_line = def_info[0]
         local_decl_snippet = [
             f"{MARKER} (same-scope forward decls)\n",
@@ -309,7 +334,25 @@ def patch_file(
         new_lines = lines[:inc_idx] + top_snippet + lines[inc_idx:]
 
     path.write_text("".join(new_lines), encoding="utf-8")
-    return True, len(needed_decls), missing_units
+    return True, len(needed_decls), missing_units, missing_chained
+
+
+def collect_missing_diagnostics(files: list[pathlib.Path], missing_names: list[str]) -> list[str]:
+    out: list[str] = []
+    target_set = set(missing_names[:10])
+    re_any = re.compile(r"\b(" + "|".join(re.escape(n) for n in sorted(target_set)) + r")\b")
+    for p in files:
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        hits = 0
+        for idx, ln in enumerate(lines, 1):
+            if re_any.search(ln):
+                out.append(f"  {p.name}:{idx}: {ln.strip()[:160]}")
+                hits += 1
+                if hits >= 5:
+                    break
+        if len(out) >= 30:
+            break
+    return out
 
 
 def main() -> int:
@@ -334,32 +377,55 @@ def main() -> int:
         print(f"ERROR: No C++ files found in {gen_dir}", file=sys.stderr)
         return 1
 
-    print(f"Scanning {len(cpp_files)} C++ source(s) and {len(header_files)} header(s) in {gen_dir}.")
-    local_type, entry_type = find_exact_types(cpp_files)
-    all_decls, static_names = collect_recomp_unit_declarations(cpp_files + header_files)
+    all_files = cpp_files + header_files
+    local_type, entry_type, local_counts, entry_counts = find_exact_types(cpp_files)
+    all_decls, static_names, existing_decl_names = collect_recomp_unit_declarations(all_files)
 
     touched = 0
     total_fdecl = 0
     all_missing: set[str] = set()
+    all_missing_chained: set[str] = set()
     for p in cpp_files:
-        did, n_fd, missing = patch_file(p, local_type, entry_type, all_decls)
+        did, n_fd, missing, missing_chained = patch_file(p, local_type, entry_type, all_decls)
         if did:
             touched += 1
             total_fdecl += n_fd
         all_missing.update(missing)
+        all_missing_chained.update(missing_chained)
 
-    if all_missing:
-        missing_non_static = sorted(all_missing - static_names)
-        if missing_non_static:
-            print(
-                f"WARNING: Referenced recomp_unit_* without matched definition: {missing_non_static[:20]}",
-                file=sys.stderr,
-            )
+    missing_non_static = sorted(all_missing - static_names)
+    missing_chained_fatal = sorted(all_missing_chained - static_names)
 
-    print(
-        f"Patched {touched}/{len(cpp_files)} generated file(s) "
-        f"(local_pc='{local_type}', entry_id='{entry_type}', forward_decls_added={total_fdecl})."
+    summary_lines = [
+        f"=== fix_psprecomp_codegen.py ({SCRIPT_VERSION}) ===",
+        f"Generated C++ sources: {len(cpp_files)}, headers: {len(header_files)}",
+        f"Last 5 source files: {[p.name for p in cpp_files[-5:]]}",
+        f"Observed local_pc types: {local_counts}",
+        f"Observed entry_id types: {entry_counts}",
+        f"Collected recomp_unit_* decls: {len(all_decls)} (static skipped: {len(static_names)}, header/existing decls: {len(existing_decl_names)})",
+    ]
+    for fname in sorted(all_decls)[:5]:
+        ns_name, in_c, decl = all_decls[fname]
+        summary_lines.append(f"  sample decl (ns='{ns_name}', extern_c={in_c}): {decl}")
+    summary_lines.append(
+        f"Patched {touched}/{len(cpp_files)} file(s) (local_pc='{local_type}', entry_id='{entry_type}', forward_decls_added={total_fdecl})."
     )
+    if missing_non_static:
+        summary_lines.append(f"MISSING non-static recomp_unit_* refs: {missing_non_static[:20]}")
+        summary_lines.extend(collect_missing_diagnostics(all_files, missing_non_static))
+
+    summary_text = "\n".join(summary_lines) + "\n"
+    (analysis_dir / "fix_codegen_summary.txt").write_text(summary_text, encoding="utf-8")
+    print(summary_text, end="")
+
+    if missing_chained_fatal:
+        print(
+            f"ERROR: Missing definition/declaration for invoke_chained_direct target(s): {missing_chained_fatal[:20]}",
+            file=sys.stderr,
+        )
+        print("Aborting before Gradle build to save CI time. Inspect fix_codegen_summary.txt lines above.", file=sys.stderr)
+        return 1
+
     return 0
 
 

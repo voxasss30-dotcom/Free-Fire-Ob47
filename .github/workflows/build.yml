@@ -355,6 +355,11 @@ jobs:
             "${TASK}" 2>&1 | tee "${GRADLE_LOG}"; then
             echo "=== EXACT COMPILER / NINJA ERRORS (FIRST 80 UNIQUE) ==="
             grep -nE "FAILED:|fatal error:|error:|undefined symbol|ld\.lld:" "${GRADLE_LOG}" | head -n 80 || true
+            if [[ -f "profiles/${PROFILE_NAME}/analysis/fix_codegen_summary.txt" ]]; then
+              cat "profiles/${PROFILE_NAME}/analysis/fix_codegen_summary.txt"
+            else
+              echo "WARNING: fix_codegen_summary.txt missing (older fix_psprecomp_codegen.py ran?)"
+            fi
             free -h
             exit 1
           fi
