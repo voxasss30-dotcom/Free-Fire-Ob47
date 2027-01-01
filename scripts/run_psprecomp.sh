@@ -80,33 +80,56 @@ python3 "${SCRIPT_DIR}/fix_psprecomp_codegen.py" "${PSPRECOMP_DIR}" "${GEN_DIR}"
 echo "=== Running emit_generated_bridge.py ==="
 python3 "${SCRIPT_DIR}/emit_generated_bridge.py" "${PSPRECOMP_DIR}" "${GEN_DIR}" "${ANALYSIS_DIR}"
 
-# Extract generated C++ excerpt for module_start (0x08AF9774..0x08AF9888) for runtime debugging
-echo "=== Extracting module_start generated C++ excerpt ==="
+# Extract generated C++ excerpt for module_start (0x08AF9774) and user_main (0x08AF98B8..0x08AF9A40) for runtime debugging
+echo "=== Extracting module_start & user_main generated C++ excerpt ==="
 python3 - "${GEN_DIR}" "${ANALYSIS_DIR}/entry_unit_excerpt.txt" <<'PYEOF'
 import pathlib, re, sys
 gen_dir = pathlib.Path(sys.argv[1])
 out_file = pathlib.Path(sys.argv[2])
 lines_out = []
+
+reg_cpp = gen_dir / "generated_registry.cpp"
+if reg_cpp.is_file():
+    lines_out.append("=== generated_registry.cpp (08AF97..08AF9A) ===")
+    for i, ln in enumerate(reg_cpp.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        if re.search(r"08AF9[789AB]", ln, re.IGNORECASE):
+            lines_out.append(f"{i}: {ln}")
+            if len(lines_out) > 120:
+                break
+
 for p in sorted(gen_dir.glob("generated_unit_*.cpp")):
     txt = p.read_text(encoding="utf-8", errors="replace")
-    if "08AF9774" in txt or "08AF985C" in txt:
-        lines_out.append(f"=== {p.name} (0x08AF9774..0x08AF9888) ===")
+    if "08AF9774" in txt or "08AF98B8" in txt or "08AF9924" in txt:
         src_lines = txt.splitlines()
-        start_idx = None
-        end_idx = None
+        lines_out.append(f"\n=== {p.name} entry switch header ===")
         for i, ln in enumerate(src_lines):
-            if start_idx is None and ("08AF9774" in ln or "L_08AF9774" in ln):
-                start_idx = max(0, i - 15)
-            if start_idx is not None and ("L_08AF9888:" in ln or "0x08AF9888" in ln) and i > start_idx + 10:
-                end_idx = min(len(src_lines), i + 25)
+            if "_entry(" in ln:
+                for k in range(i, min(len(src_lines), i + 45)):
+                    lines_out.append(f"{k + 1}: {src_lines[k]}")
                 break
-        if start_idx is not None:
-            if end_idx is None:
-                end_idx = min(len(src_lines), start_idx + 350)
-            for idx in range(start_idx, end_idx):
-                lines_out.append(f"{idx + 1}: {src_lines[idx]}")
+        for i, ln in enumerate(src_lines):
+            if "invalid internal function entry" in ln:
+                for k in range(max(0, i - 15), min(len(src_lines), i + 10)):
+                    lines_out.append(f"{k + 1}: {src_lines[k]}")
+                break
+
+        lines_out.append(f"\n=== {p.name} (0x08AF9774..0x08AF9A40) ===")
+        for anchor in ("08AF9774", "08AF98B8"):
+            start_idx = None
+            for i, ln in enumerate(src_lines):
+                if f"L_{anchor}:" in ln or f"0x{anchor}" in ln:
+                    if anchor == "08AF98B8" and "case " in ln:
+                        continue
+                    start_idx = max(0, i - 8)
+                    break
+            if start_idx is not None:
+                end_idx = min(len(src_lines), start_idx + 220)
+                lines_out.append(f"--- anchor {anchor} ---")
+                for idx in range(start_idx, end_idx):
+                    lines_out.append(f"{idx + 1}: {src_lines[idx]}")
         break
-report = "\n".join(lines_out) if lines_out else "No generated_unit containing 08AF9774 found."
+
+report = "\n".join(lines_out) if lines_out else "No generated_unit containing 08AF9774/08AF98B8 found."
 out_file.write_text(report + "\n", encoding="utf-8")
 print(report[:6000])
 PYEOF

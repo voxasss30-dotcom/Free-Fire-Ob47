@@ -262,9 +262,337 @@ def dump_upstream_emitter_refs(psprecomp_dir: pathlib.Path, out_path: pathlib.Pa
                 continue
             txt = p.read_text(encoding="utf-8", errors="replace").splitlines()
             for idx, ln in enumerate(txt, 1):
-                if "local_pc" in ln or "entry_id" in ln or "invoke_chained_direct" in ln or "recomp_unit_" in ln:
+                if (
+                    "local_pc" in ln
+                    or "entry_id" in ln
+                    or "invoke_chained_direct" in ln
+                    or "recomp_unit_" in ln
+                    or "invalid internal function entry" in ln
+                    or "No recompiled function registered" in ln
+                ):
                     lines.append(f"{p.relative_to(psprecomp_dir)}:{idx}: {ln.strip()}")
-    out_path.write_text("\n".join(lines[:250]) + "\n", encoding="utf-8")
+
+    def _append_window(rel: str, start_1: int, end_1: int) -> None:
+        fp = psprecomp_dir / rel
+        if not fp.is_file():
+            return
+        src = fp.read_text(encoding="utf-8", errors="replace").splitlines()
+        s = max(1, start_1)
+        e = min(len(src), end_1)
+        lines.append(f"\n=== {rel} lines {s}..{e} ===")
+        for ln_no in range(s, e + 1):
+            lines.append(f"{ln_no}: {src[ln_no - 1]}")
+
+    _append_window("tools/codegen_main.cpp", 915, 1020)
+    _append_window("tools/codegen_main.cpp", 1480, 1555)
+    _append_window("src/runtime.cpp", 415, 560)
+    out_path.write_text("\n".join(lines[:650]) + "\n", encoding="utf-8")
+
+
+_RE_ENTRY_DEF = re.compile(
+    r"^[ \t]*"
+    r"(?:(?:\[\[[^\]]*\]\]|__attribute__\s*\(\([^)]*\)\))\s+)*"
+    r"(?:(?:static\s+|inline\s+|extern\s+\"C\"\s+)*"
+    r"[\w:<>*&\s]+?\b(recomp_unit_\d+_entry)\s*\(([^;{}]*?)\)"
+    r"(?:\s*noexcept(?:\s*\([^)]*\))?)?)"
+    r"\s*\{",
+    re.MULTILINE,
+)
+
+_RE_REG_CALL = re.compile(
+    r"(register_function\s*\(\s*0x([0-9A-Fa-f]+)u?\s*,\s*&?(?:[A-Za-z_]\w*::)*)(recomp_unit_\d+)\b"
+)
+
+_RE_SWITCH_HDR = re.compile(r"\bswitch\s*\(([^()]+(?:\([^()]*\)[^()]*)*)\)\s*\{")
+_RE_CASE_VAL = re.compile(r"\bcase\s+(0x[0-9A-Fa-f]+|\d+)u?\s*:")
+_RE_DEFAULT_LBL = re.compile(r"\bdefault\s*:")
+_RE_LOCAL_LABEL = re.compile(r"^[ \t]*L_([0-9A-Fa-f]{8})\s*:", re.MULTILINE)
+_RE_LOCAL_PC_ASSIGN = re.compile(
+    r"\blocal_pc\s*=\s*(?:static_cast<[^>]+>\s*)?\(?\s*0x([0-9A-Fa-f]{8})u?\s*\)?\s*;"
+)
+
+
+def _find_matching_brace(masked: str, open_brace_idx: int) -> int:
+    depth = 0
+    n = len(masked)
+    i = open_brace_idx
+    while i < n:
+        ch = masked[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _find_enclosing_switch(masked: str, body_start: int, needle_pos: int) -> tuple[int, int, str] | None:
+    """Returns (switch_open_brace_pos, switch_close_brace_pos, switch_expr) for the switch enclosing needle_pos."""
+    depth = 1
+    # Stack of (brace_depth_inside_switch, open_brace_pos, expr)
+    switch_stack: list[tuple[int, int, str]] = []
+    pos = body_start
+    tok_re = re.compile(r"\bswitch\s*\(([^()]+(?:\([^()]*\)[^()]*)*)\)\s*\{|\{|\}")
+    for m in tok_re.finditer(masked, body_start, needle_pos):
+        txt = m.group(0)
+        if m.group(1) is not None:
+            depth += 1
+            switch_stack.append((depth, m.end() - 1, m.group(1).strip()))
+        elif txt == "{":
+            depth += 1
+        else:
+            depth -= 1
+            while switch_stack and depth < switch_stack[-1][0]:
+                switch_stack.pop()
+    if not switch_stack:
+        return None
+    _, open_pos, expr = switch_stack[-1]
+    close_pos = _find_matching_brace(masked, open_pos)
+    if close_pos < 0:
+        return None
+    return open_pos, close_pos, expr
+
+
+class EntryFunctionInfo:
+    def __init__(
+        self,
+        path: pathlib.Path,
+        name: str,
+        params: str,
+        open_brace_pos: int,
+        close_brace_pos: int,
+        needs_local_pc: bool,
+        needs_entry_id: bool,
+        switch_expr: str | None,
+        is_pc_switch: bool,
+        switch_cases: set[int],
+        default_insert_pos: int | None,
+        defined_labels: set[int],
+        local_pc_targets: set[int],
+    ) -> None:
+        self.path = path
+        self.name = name
+        self.params = params
+        self.open_brace_pos = open_brace_pos
+        self.close_brace_pos = close_brace_pos
+        self.needs_local_pc = needs_local_pc
+        self.needs_entry_id = needs_entry_id
+        self.switch_expr = switch_expr
+        self.is_pc_switch = is_pc_switch
+        self.switch_cases = switch_cases
+        self.default_insert_pos = default_insert_pos
+        self.defined_labels = defined_labels
+        self.local_pc_targets = local_pc_targets
+        self.extra_case_pcs: set[int] = set()
+
+
+def analyze_entry_functions(cpp_files: list[pathlib.Path]) -> dict[str, EntryFunctionInfo]:
+    entries: dict[str, EntryFunctionInfo] = {}
+    re_decl_local = re.compile(rf"\b(?:auto|{TYPE_PATTERN})\s+local_pc\b")
+    re_decl_entry = re.compile(rf"\b(?:auto|{TYPE_PATTERN})\s+entry_id\b")
+
+    for path in cpp_files:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        masked = mask_comments_and_strings(text)
+        for m in _RE_ENTRY_DEF.finditer(masked):
+            name = m.group(1)
+            params = m.group(2)
+            open_pos = m.end() - 1
+            close_pos = _find_matching_brace(masked, open_pos)
+            if close_pos < 0:
+                continue
+
+            func_masked = masked[open_pos + 1 : close_pos]
+            uses_local = bool(re.search(r"\blocal_pc\b", func_masked))
+            uses_entry = bool(re.search(r"\bentry_id\b", func_masked))
+            has_decl_local = bool(re_decl_local.search(func_masked))
+            has_decl_entry = bool(re_decl_entry.search(func_masked))
+
+            # Locate dispatch switch containing "invalid internal function entry" (check unmasked text inside bounds)
+            needle = '"invalid internal function entry"'
+            needle_pos = text.find(needle, open_pos + 1, close_pos)
+            switch_expr: str | None = None
+            is_pc_switch = False
+            switch_cases: set[int] = set()
+            default_insert_pos: int | None = None
+
+            if needle_pos >= 0:
+                sw = _find_enclosing_switch(masked, open_pos + 1, needle_pos)
+                if sw is not None:
+                    sw_open, sw_close, switch_expr = sw
+                    sw_body_masked = masked[sw_open + 1 : needle_pos]
+                    for cm in _RE_CASE_VAL.finditer(sw_body_masked):
+                        val_str = cm.group(1)
+                        val = int(val_str, 16) if val_str.startswith(("0x", "0X")) else int(val_str, 10)
+                        switch_cases.add(val)
+                    is_pc_switch = (
+                        any(v >= 0x08000000 for v in switch_cases)
+                        or (not switch_cases and switch_expr is not None and "entry_id" not in switch_expr)
+                    )
+                    # Find last `default:` before needle inside this switch
+                    def_matches = list(_RE_DEFAULT_LBL.finditer(sw_body_masked))
+                    if def_matches:
+                        def_pos = sw_open + 1 + def_matches[-1].start()
+                        line_start = text.rfind("\n", sw_open, def_pos)
+                        default_insert_pos = (line_start + 1) if line_start >= 0 else def_pos
+
+            defined_labels = {int(lm.group(1), 16) for lm in _RE_LOCAL_LABEL.finditer(func_masked)}
+            local_targets = {int(tm.group(1), 16) for tm in _RE_LOCAL_PC_ASSIGN.finditer(func_masked)}
+
+            entries[name] = EntryFunctionInfo(
+                path=path,
+                name=name,
+                params=params,
+                open_brace_pos=open_pos,
+                close_brace_pos=close_pos,
+                needs_local_pc=uses_local and not has_decl_local,
+                needs_entry_id=uses_entry and not has_decl_entry,
+                switch_expr=switch_expr,
+                is_pc_switch=is_pc_switch,
+                switch_cases=switch_cases,
+                default_insert_pos=default_insert_pos,
+                defined_labels=defined_labels,
+                local_pc_targets=local_targets,
+            )
+    return entries
+
+
+def audit_and_repair_dispatch(
+    gen_dir: pathlib.Path,
+    cpp_files: list[pathlib.Path],
+) -> list[str]:
+    diag: list[str] = ["=== Entry dispatch & generated_registry.cpp audit ==="]
+    entries = analyze_entry_functions(cpp_files)
+    diag.append(f"Analyzed *_entry functions: {len(entries)}")
+
+    label_to_units: dict[int, list[str]] = {}
+    for ename, info in entries.items():
+        unit_name = ename[: -len("_entry")]
+        for pc in info.defined_labels:
+            label_to_units.setdefault(pc, []).append(unit_name)
+
+    reg_path = gen_dir / "generated_registry.cpp"
+    reg_total = 0
+    missing_cases_in_same_unit = 0
+    rebound_wrong_unit = 0
+    local_target_cases_added = 0
+    unlocated_pcs: list[tuple[int, str]] = []
+    reg_rebinds: dict[int, tuple[str, str]] = {}  # pc -> (old_unit, new_unit)
+
+    if reg_path.is_file():
+        reg_text = reg_path.read_text(encoding="utf-8", errors="replace")
+        for rm in _RE_REG_CALL.finditer(reg_text):
+            reg_total += 1
+            pc = int(rm.group(2), 16)
+            unit_name = rm.group(3)
+            ename = f"{unit_name}_entry"
+            info = entries.get(ename)
+            if info is None or not info.is_pc_switch:
+                continue
+            if pc in info.switch_cases:
+                continue
+            if pc in info.defined_labels:
+                info.extra_case_pcs.add(pc)
+                info.switch_cases.add(pc)
+                missing_cases_in_same_unit += 1
+            else:
+                alt_units = [u for u in label_to_units.get(pc, []) if f"{u}_entry" in entries]
+                if alt_units:
+                    new_unit = alt_units[0]
+                    reg_rebinds[pc] = (unit_name, new_unit)
+                    rebound_wrong_unit += 1
+                    alt_info = entries[f"{new_unit}_entry"]
+                    if alt_info.is_pc_switch and pc not in alt_info.switch_cases:
+                        alt_info.extra_case_pcs.add(pc)
+                        alt_info.switch_cases.add(pc)
+                        missing_cases_in_same_unit += 1
+                else:
+                    unlocated_pcs.append((pc, unit_name))
+
+    # Also ensure every literal `local_pc = 0xXXXXXXXXu;` whose label exists inside the same unit has a switch case
+    for ename, info in entries.items():
+        if not info.is_pc_switch:
+            continue
+        for pc in info.local_pc_targets:
+            if pc not in info.switch_cases and pc in info.defined_labels:
+                info.extra_case_pcs.add(pc)
+                info.switch_cases.add(pc)
+                local_target_cases_added += 1
+
+    # Apply edits to generated_unit_*.cpp (local_pc/entry_id init inside _entry + missing switch cases)
+    files_edited = 0
+    local_inits_added = 0
+    by_path: dict[pathlib.Path, list[EntryFunctionInfo]] = {}
+    for info in entries.values():
+        by_path.setdefault(info.path, []).append(info)
+
+    for path, file_entries in by_path.items():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        edits: list[tuple[int, str]] = []
+        for info in file_entries:
+            if info.needs_local_pc or info.needs_entry_id:
+                init_lines = ["\n    // [psprecomp-android-compat: stack-local dispatch state]\n"]
+                if info.needs_local_pc:
+                    init_lines.append("    std::uint32_t local_pc = ctx.pc;\n")
+                if info.needs_entry_id:
+                    entry_src = "direct_entry_id" if "direct_entry_id" in info.params else "0u"
+                    init_lines.append(f"    std::uint32_t entry_id = {entry_src};\n")
+                edits.append((info.open_brace_pos + 1, "".join(init_lines)))
+                local_inits_added += 1
+            if info.extra_case_pcs and info.default_insert_pos is not None:
+                case_lines = "".join(
+                    f"        case 0x{pc:08X}u: goto L_{pc:08X};\n"
+                    for pc in sorted(info.extra_case_pcs)
+                )
+                edits.append((info.default_insert_pos, case_lines))
+
+        if edits:
+            # Apply in descending offset order so earlier offsets stay valid
+            edits.sort(key=lambda item: item[0], reverse=True)
+            out = text
+            for pos, ins in edits:
+                out = out[:pos] + ins + out[pos:]
+            path.write_text(out, encoding="utf-8")
+            files_edited += 1
+
+    # Apply unit rebinds to generated_registry.cpp if any
+    if reg_rebinds and reg_path.is_file():
+        reg_text = reg_path.read_text(encoding="utf-8", errors="replace")
+
+        def _rebind_sub(m: re.Match[str]) -> str:
+            pc = int(m.group(2), 16)
+            if pc in reg_rebinds:
+                return f"{m.group(1)}{reg_rebinds[pc][1]}"
+            return m.group(0)
+
+        reg_path.write_text(_RE_REG_CALL.sub(_rebind_sub, reg_text), encoding="utf-8")
+
+    # Log key diagnostics around 0x08AF9924 / recomp_unit_0023_entry
+    sample_info = entries.get("recomp_unit_0023_entry")
+    if sample_info is not None:
+        diag.append(
+            f"recomp_unit_0023_entry: switch_expr='{sample_info.switch_expr}' "
+            f"is_pc_switch={sample_info.is_pc_switch} cases={len(sample_info.switch_cases)} "
+            f"labels={len(sample_info.defined_labels)} "
+            f"0x08AF9914_case={0x08AF9914 in sample_info.switch_cases} "
+            f"0x08AF9924_case={0x08AF9924 in sample_info.switch_cases} "
+            f"0x08AF9924_label={0x08AF9924 in sample_info.defined_labels}"
+        )
+
+    diag.append(
+        f"Registry entries={reg_total}, local_inits_added={local_inits_added}, "
+        f"missing_cases_added={missing_cases_in_same_unit}, local_target_cases_added={local_target_cases_added}, "
+        f"rebound_wrong_unit={rebound_wrong_unit}, files_edited={files_edited}, unlocated_pcs={len(unlocated_pcs)}"
+    )
+    if reg_rebinds:
+        for pc, (old_u, new_u) in sorted(reg_rebinds.items())[:15]:
+            diag.append(f"  [rebind] 0x{pc:08X}: {old_u} -> {new_u}")
+    if unlocated_pcs:
+        for pc, u in unlocated_pcs[:20]:
+            diag.append(f"  [unlocated] 0x{pc:08X} registered to {u} (no L_{pc:08X}: label found in any unit)")
+    return diag
 
 
 def rewrite_missing_chained_calls(
@@ -457,6 +785,9 @@ def main() -> int:
         print(f"ERROR: No C++ files found in {gen_dir}", file=sys.stderr)
         return 1
 
+    # Audit & repair *_entry stack-local state and registry/switch dispatch BEFORE adding file-scope fallback
+    dispatch_diag = audit_and_repair_dispatch(gen_dir, cpp_files)
+
     local_type, entry_type, local_counts, entry_counts = find_exact_types(cpp_files)
     all_decls, static_names, header_decls = collect_recomp_unit_declarations(cpp_files, header_files)
 
@@ -486,6 +817,7 @@ def main() -> int:
         f"Observed entry_id types: {entry_counts}",
         f"Collected recomp_unit_* decls: {len(all_decls)} (static skipped: {len(static_names)}, header decls: {hdr_total})",
         f"Patched {touched}/{len(cpp_files)} file(s) (local_pc='{local_type}', entry_id='{entry_type}', forward_decls_added={total_fdecl}, missing_chained_rewritten={total_rewritten}).",
+        *dispatch_diag,
     ]
     if all_diag:
         summary_lines.append("=== Rewritten missing invoke_chained_direct sites ===")

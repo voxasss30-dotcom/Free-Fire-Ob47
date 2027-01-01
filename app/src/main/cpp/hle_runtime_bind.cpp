@@ -140,6 +140,13 @@ struct EventFlagState {
     uint32_t pattern = 0;
 };
 
+struct FplState {
+    uint32_t block_size = 4096u;
+    uint32_t max_blocks = 1u;
+    uint32_t align = 64u;
+    std::vector<uint32_t> free_blocks;
+};
+
 struct AudioChannel {
     bool reserved = false;
     int32_t sample_count = 0;
@@ -163,6 +170,7 @@ struct ActiveRuntimeState {
     std::deque<int32_t> ready_queue;
     std::unordered_map<int32_t, SemaState> semas;
     std::unordered_map<int32_t, EventFlagState> eflags;
+    std::unordered_map<int32_t, FplState> fpls;
     std::unordered_map<int32_t, int64_t> async_results;
     std::array<AudioChannel, 8> audio_channels{};
     int32_t src_audio_len = 0;
@@ -883,23 +891,73 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
         }
         if (name == "sceKernelWaitEventFlag" || name == "sceKernelWaitEventFlagCB") {
             auto it = st.eflags.find(static_cast<int32_t>(a0));
-            if (it != st.eflags.end() && t0 && IsGuestAddrReadable(t0)) {
-                mem.aot_store32(t0, it->second.pattern);
+            if (it != st.eflags.end()) {
+                if (a3 && IsGuestAddrReadable(a3)) {
+                    mem.aot_store32(a3, it->second.pattern);
+                }
+                if (a2 & 0x20u) {  // PSP_EVENT_WAITCLEAR
+                    it->second.pattern &= ~a1;
+                } else if (a2 & 0x10u) {  // PSP_EVENT_WAITCLEARALL
+                    it->second.pattern = 0u;
+                }
             }
             SetRet32(ctx, 0u);
             ctx.pc = ctx.gpr[31];
             return TrySwitchPspThread(st, rt, ctx, /*current_exited=*/false);
         }
-        if (name == "sceKernelCreateFpl" || name == "sceKernelCreateCallback" ||
-            name == "sceKernelSetAlarm") {
+        if (name == "sceKernelCreateFpl") {
+            const int32_t uid = st.next_uid++;
+            uint32_t align = 64u;
+            if (t1 && IsGuestAddrReadable(t1) && mem.aot_load32(t1) >= 8u) {
+                const uint32_t opt_align = mem.aot_load32(t1 + 4u);
+                if (opt_align >= 16u && opt_align <= 4096u && (opt_align & (opt_align - 1u)) == 0u) {
+                    align = opt_align;
+                }
+            }
+            const uint32_t bsize = (a3 > 0u && a3 <= 16u * 1024u * 1024u) ? a3 : 4096u;
+            const uint32_t nblks = (t0 > 0u && t0 <= 65536u) ? t0 : 1u;
+            st.fpls[uid] = FplState{bsize, nblks, align, {}};
+            T3B_LOGI("CreateFpl(uid=%d, blockSize=%u, blocks=%u, align=%u)", uid, bsize, nblks, align);
+            SetRet32(ctx, static_cast<uint32_t>(uid));
+            return false;
+        }
+        if (name == "sceKernelCreateCallback" || name == "sceKernelSetAlarm") {
             SetRet32(ctx, static_cast<uint32_t>(st.next_uid++));
             return false;
         }
-        if (name == "sceKernelAllocateFpl") {
-            int32_t uid = -1;
-            const uint32_t addr = AllocGuestBlock(st, 4096u, 64u, uid);
+        if (name == "sceKernelAllocateFpl" || name == "sceKernelAllocateFplCB" ||
+            name == "sceKernelTryAllocateFpl") {
+            uint32_t bsize = 4096u;
+            uint32_t align = 64u;
+            uint32_t addr = 0u;
+            auto it = st.fpls.find(static_cast<int32_t>(a0));
+            if (it != st.fpls.end()) {
+                bsize = it->second.block_size;
+                align = it->second.align;
+                if (!it->second.free_blocks.empty()) {
+                    addr = it->second.free_blocks.back();
+                    it->second.free_blocks.pop_back();
+                }
+            }
+            if (addr == 0u) {
+                int32_t uid = -1;
+                addr = AllocGuestBlock(st, bsize, align, uid);
+            }
             if (a1 && IsGuestAddrReadable(a1)) mem.aot_store32(a1, addr);
             SetRet32(ctx, addr ? 0u : 0x800201A8u);
+            return false;
+        }
+        if (name == "sceKernelFreeFpl") {
+            auto it = st.fpls.find(static_cast<int32_t>(a0));
+            if (it != st.fpls.end() && a1 != 0u && it->second.free_blocks.size() < 4096u) {
+                it->second.free_blocks.push_back(a1);
+            }
+            SetRet32(ctx, 0u);
+            return false;
+        }
+        if (name == "sceKernelDeleteFpl") {
+            st.fpls.erase(static_cast<int32_t>(a0));
+            SetRet32(ctx, 0u);
             return false;
         }
         if (name == "sceKernelCreateLwMutex") {
@@ -909,7 +967,7 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
             SetRet32(ctx, 0u);
             return false;
         }
-        if (name == "sceKernelDeleteLwMutex" || name == "sceKernelDeleteFpl" ||
+        if (name == "sceKernelDeleteLwMutex" ||
             name == "sceKernelDeleteCallback" || name == "sceKernelCancelAlarm") {
             SetRet32(ctx, 0u);
             return false;
@@ -1141,7 +1199,7 @@ bool DispatchPspStub(ActiveRuntimeState& st, const RealPspImportStub& stub,
             SetRet32(ctx, 1u);
             return false;
         }
-        if (!name.empty()) {
+        if (!name.empty() || stub.nid == 0x293B45B8u) {
             SetRet32(ctx, 0u);
             return false;
         }
